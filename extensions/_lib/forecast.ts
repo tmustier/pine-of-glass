@@ -18,6 +18,8 @@ export type TargetModel = ModelSummary & {
 // carries no pi-ai type dependency; the cast at that seam is the boundary.
 export type ForecastBlock = {
   type: string;
+  mimeType?: string;
+  data?: string;
   text?: string;
   thinking?: string;
   thinkingSignature?: string;
@@ -31,6 +33,7 @@ export type ForecastBlock = {
 export type ForecastMessage = {
   role: string;
   content: string | ForecastBlock[];
+  sections?: Record<string, string | null>;
   provider?: string;
   api?: string;
   model?: string;
@@ -41,16 +44,39 @@ interface HistoryForecast {
   textChars: number;
   keptReasoningChars: number;
   imageChars: number;
+  imageTokens: number;
 }
 
 // pi's transformMessages placeholders for non-vision targets, by message role.
 const NON_VISION_USER_PLACEHOLDER_CHARS = "(image omitted: model does not support images)".length;
 const NON_VISION_TOOL_PLACEHOLDER_CHARS = "(tool image omitted: model does not support images)".length;
 
+function openAIPngImageTokens(block: ForecastBlock, target: TargetModel): number | undefined {
+  if (target.api !== "openai-responses" || block.mimeType !== "image/png" || !block.data) return undefined;
+  const header = Buffer.from(block.data.slice(0, 32), "base64");
+  if (header.length < 24 || header.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
+    header.toString("ascii", 12, 16) !== "IHDR") return undefined;
+  const width = header.readUInt32BE(16);
+  const height = header.readUInt32BE(20);
+  if (!width || !height) return undefined;
+  // agent-default (not a user rule): 2026-10-01. Measured Astra input deltas for
+  // 512px, 1024px and 2000x1250 PNGs track 32px patches at ~1.2 tokens each.
+  return Math.ceil(Math.ceil(width / 32) * Math.ceil(height / 32) * 1.2);
+}
+
 export function forecastHistoryForTarget(messages: readonly ForecastMessage[], target: TargetModel): HistoryForecast {
   const visionTarget = target.input?.includes("image") ?? true;
-  const forecast: HistoryForecast = { textChars: 0, keptReasoningChars: 0, imageChars: 0 };
+  const forecast: HistoryForecast = { textChars: 0, keptReasoningChars: 0, imageChars: 0, imageTokens: 0 };
+  // Pi stores named system-prompt sections separately from content. Resolve
+  // updates to their effective values instead of counting superseded versions.
+  const sections = new Map<string, string>();
   for (const message of messages) {
+    if (message.role === "system") {
+      for (const [name, value] of Object.entries(message.sections ?? {})) {
+        if (value === null) sections.delete(name);
+        else sections.set(name, value);
+      }
+    }
     if (message.role === "assistant") {
       if (message.stopReason === "error" || message.stopReason === "aborted") continue;
       const isSame = message.provider === target.provider && message.api === target.api && message.model === target.id;
@@ -89,8 +115,11 @@ export function forecastHistoryForTarget(messages: readonly ForecastMessage[], t
     let inImageRun = false;
     for (const block of message.content) {
       if (block.type === "image") {
-        if (visionTarget) forecast.imageChars += ESTIMATED_IMAGE_CHARS;
-        else if (!inImageRun) forecast.imageChars += placeholderChars;
+        if (visionTarget) {
+          const tokens = openAIPngImageTokens(block, target);
+          if (tokens === undefined) forecast.imageChars += ESTIMATED_IMAGE_CHARS;
+          else forecast.imageTokens += tokens;
+        } else if (!inImageRun) forecast.imageChars += placeholderChars;
         inImageRun = true;
         continue;
       }
@@ -98,6 +127,7 @@ export function forecastHistoryForTarget(messages: readonly ForecastMessage[], t
       if (block.type === "text") forecast.textChars += (block.text ?? "").length;
     }
   }
+  for (const value of sections.values()) forecast.textChars += value.length;
   return forecast;
 }
 
@@ -114,7 +144,8 @@ export function forecastTargetPrompt(args: {
     tokens:
       estimateCharsAsTokens(args.systemPromptChars, heuristic.textDenominator) +
       estimateToolListTokens(args.tools, heuristic) +
-      estimateCharsAsTokens(historyChars, heuristic.sessionDenominator),
+      estimateCharsAsTokens(historyChars, heuristic.sessionDenominator) +
+      counts.imageTokens,
     heuristic,
   };
 }

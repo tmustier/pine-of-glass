@@ -36,6 +36,7 @@ type CanonicalCounts = {
   historyTextChars: number;
   historyReasoningChars: number;
   historyImageChars: number;
+  historyImageTokens: number;
   systemPromptChars: number;
   activeToolCount: number;
   heuristic: string;
@@ -88,6 +89,7 @@ function canonicalCounts(
       historyTextChars: historyCounts.textChars,
       historyReasoningChars: historyCounts.keptReasoningChars,
       historyImageChars: historyCounts.imageChars,
+      historyImageTokens: historyCounts.imageTokens,
       systemPromptChars,
       activeToolCount: tools.length,
       heuristic: total.heuristic.label,

@@ -216,8 +216,13 @@ Anomaly thresholds tint the quantity suffix or the glyph, never the body:
   ineligible, but says nothing about the target model's cache state. The clock says
   `model switched · previous prefix not reusable · next prompt ~32.4k tokens to
   anthropic (est)`. The headline is the estimate of canonical history in the target
-  model's currency. It remains stable through the send while the provider payload
-  supplies cache evidence. The next user message or a gateway rewrite can change the
+  model's currency. The history estimate includes Pi's system-prompt sections,
+  not just message content. It counts their effective values after replacements
+  and removals, rather than every historical version. For PNGs sent to direct
+  OpenAI Responses, the image allowance scales with pixel dimensions; other images
+  retain the rough flat allowance. The estimate remains stable through the send
+  while the provider payload supplies cache evidence. The next user message or a
+  gateway rewrite can change the
   exact result. The estimate is never rescaled from a source-model bill: token density
   is not transferable across tokenizers, and the source bill may describe an earlier
   request.

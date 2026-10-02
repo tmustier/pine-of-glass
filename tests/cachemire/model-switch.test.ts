@@ -227,6 +227,24 @@ test("computeSwitchForecast: estimates from canonical history in the target curr
   assert.equal(forecast.prior, undefined);
 });
 
+test("computeSwitchForecast: Pi session system sections survive conversion into the forecast", () => {
+  const entries: SessionEntry[] = [
+    { type: "message", id: "s1", parentId: null, timestamp: "2026-07-01T10:00:00.000Z", message: {
+      role: "system", content: "", sections: { rules: "r".repeat(4_000) }, timestamp: 1_000,
+    } },
+    { type: "message", id: "u1", parentId: "s1", timestamp: "2026-07-01T10:00:01.000Z", message: {
+      role: "user", content: "hello", timestamp: 1_001,
+    } },
+  ];
+  const base = { target: OPUS, entries, activeLeafId: "u1", systemPromptChars: 0, tools: [], snapshots: [] };
+  const withSections = computeSwitchForecast(base);
+  const withoutSections = computeSwitchForecast({ ...base, entries: [
+    { ...entries[0], message: { role: "system", content: "", timestamp: 1_000 } } as SessionEntry,
+    entries[1],
+  ] });
+  assert.equal(withSections.estTokens! - withoutSections.estTokens!, Math.ceil((4_000 + 5) / 2.6) - Math.ceil(5 / 2.6));
+});
+
 test("computeSwitchForecast: a source-model bill never rescales the target estimate", () => {
   const entries: SessionEntry[] = [
     { type: "message", id: "u1", parentId: null, timestamp: "2026-07-01T10:00:00.000Z", message: { role: "user", content: "b".repeat(5200), timestamp: 1_000 } },

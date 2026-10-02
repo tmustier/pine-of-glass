@@ -102,6 +102,38 @@ test("images: pi's flat char convention for vision targets, placeholder for non-
   assert.ok(blind.imageChars > 0 && blind.imageChars < 100, "non-vision targets get a small placeholder");
 });
 
+test("system section updates count the effective prompt once, including sections outside content", () => {
+  const history: ForecastMessage[] = [
+    { role: "system", content: "base", sections: { rules: "r".repeat(4_000), skills: "old", removed: "gone" } },
+    { role: "user", content: "question" },
+    { role: "system", content: "update", sections: { skills: "new skills", removed: null } },
+  ];
+  const counts = forecastHistoryForTarget(history, luna);
+  assert.equal(counts.textChars, "basequestionupdate".length + 4_000 + "new skills".length);
+  const forecast = forecastTargetPrompt({ history, systemPromptChars: 0, tools: [], target: luna });
+  assert.equal(forecast.tokens, Math.ceil(counts.textChars / 4));
+
+});
+
+test("OpenAI Responses PNG images scale with dimensions, not a fixed placeholder", () => {
+  const png = (width: number, height: number): ForecastBlock => {
+    const header = Buffer.alloc(24);
+    Buffer.from("89504e470d0a1a0a", "hex").copy(header);
+    header.write("IHDR", 12);
+    header.writeUInt32BE(width, 16);
+    header.writeUInt32BE(height, 20);
+    return { type: "image", mimeType: "image/png", data: header.toString("base64") };
+  };
+  const astra: TargetModel = { provider: "openai", id: "gpt-6-astra", api: "openai-responses", input: ["text", "image"] };
+  const forecast = (image: ForecastBlock, target = astra) => forecastTargetPrompt({
+    history: [{ role: "toolResult", content: [image] }], systemPromptChars: 0, tools: [], target,
+  }).tokens;
+  assert.equal(forecast(png(512, 512)), Math.ceil(16 * 16 * 1.2));
+  assert.equal(forecast(png(2000, 1250)), Math.ceil(63 * 40 * 1.2));
+  assert.equal(forecast(png(2000, 1250), luna), Math.ceil(4800 / 4));
+  assert.equal(forecast({ type: "image", mimeType: "image/png", data: "broken" }), Math.ceil(4800 / 4));
+});
+
 test("tool results count text content", () => {
   const history: ForecastMessage[] = [
     { role: "toolResult", content: [{ type: "text", text: "result text" }] },
