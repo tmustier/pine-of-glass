@@ -157,14 +157,10 @@ function chatChildren(): unknown[] | undefined {
 // visibility can never desync from reasoning. A tool row always follows the assistant
 // turn that issued it, so a sibling assistant row exists whenever this runs; the
 // theoretical no-row case defaults to native rather than guessing from disk.
-function thinkingHidden(): boolean {
+function displayMode(): ToolDisplayMode {
   chatChildren();
   const chat = g.__tracelineChat;
-  return chat ? topology.prepare(chat).lastAssistant?.hideThinkingBlock ?? false : false;
-}
-
-function displayMode(): ToolDisplayMode {
-  return thinkingHidden() ? "oneLine" : "native";
+  return chat && topology.prepare(chat).lastAssistant?.hideThinkingBlock ? "oneLine" : "native";
 }
 
 // --- one-line rendering ---------------------------------------------------------------
@@ -320,10 +316,6 @@ function blockFacts(rows: ToolRowLike[]): BlockFacts {
   });
 }
 
-function blockFactsOf(comp: ToolRowLike): BlockFacts {
-  return blockFacts(blockToolRows(comp));
-}
-
 // Rows in a block share one body budget (design language §9.8): reserve the block's
 // widest rendered fact suffix — folded read runs count as their single `N calls · size`
 // cell — plus the two-space gap (§9.1), so every truncated row in the block cuts at
@@ -421,7 +413,7 @@ function sizeBerthCell(comp: ToolRowDataLike, sizeColumnLive: boolean): string {
   return base ? `${trimmed}${dim(SEP)}${base}` : trimmed;
 }
 
-function toolFactSuffix(comp: ToolRowLike, available = Number.POSITIVE_INFINITY, facts: BlockFacts = blockFactsOf(comp)): string {
+function toolFactSuffix(comp: ToolRowLike, available = Number.POSITIVE_INFINITY, facts: BlockFacts = blockFacts(blockToolRows(comp))): string {
   const theme = currentTheme();
   const parts: string[] = [];
   // Inline-diff mutations (§9.5) spend no right-column ink: the diff rides the
