@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.19.1 (2026-12-12)
+
 - Traceline starts every new, resumed or forked session on the trace. Pi saves reasoning
   visibility once for all sessions, so showing reasoning in one session used to open the
   next one in the full view until you pressed `Ctrl+T`. `/reload` keeps the current view,
