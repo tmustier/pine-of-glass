@@ -973,6 +973,14 @@ borrows from:
 - z2, native: Ctrl+T shows reasoning and native tool rows, untouched by
   traceline
 
+A session starts at z0. Pi stores reasoning visibility as one setting for every
+session, so a Ctrl+T pressed to read one session's reasoning would otherwise open the
+next session at z2. When a session starts (new, resumed or forked) with reasoning
+visible, Traceline runs Pi's own thinking toggle once, so the state, the saved setting
+and the rows match a Ctrl+T press, and the caption is suppressed as in §9.11. A reload
+keeps the view on screen. `"startCompact": false` in the family config keeps Pi's
+saved setting instead.
+
 Ctrl+T is decisive over z1: when Pi's global Ctrl+O expansion is active,
 Traceline first collapses that expansion, then lets Pi's native reasoning toggle run.
 Rows opened one at a time (by a click, a drill pin or an expanded notice) collapse

@@ -54,6 +54,8 @@ Traceline follows Pi's reasoning visibility setting. The full view reuses Pi's o
 
 `Ctrl+T` remains decisive after `Ctrl+O`: if every tool row is expanded, Traceline collapses that expansion before Pi toggles reasoning. The next hidden-reasoning view therefore returns to the trace instead of staying expanded. Press `Ctrl+O` again whenever you want the expanded tool view.
 
+A new, resumed or forked session starts on the trace, even if you left reasoning visible in another session. Pi keeps one reasoning setting for every session; Traceline hides reasoning again when a session starts. `/reload` keeps the view you are in. To start each session with whatever you last chose instead, set `"startCompact": false` in `~/.pi/agent/pi-traceline.json` or a project's `.pi/pi-traceline.json`. This needs Pi 1.0 or newer.
+
 The tool view reads its state from the live assistant row. It cannot get out of sync with the reasoning view. Traceline hides Pi's `Thinking blocks: hidden/visible` caption because the changing tool rows already show the state.
 
 Traceline never enables, disables or reads terminal mouse reporting. Pi and the terminal keep full control of scrolling, selection and links.

@@ -82,7 +82,7 @@ import {
 import { installThinkingPreviews } from "./thinking-preview.ts";
 import { captureCallLines } from "./call-capture.ts";
 import { summarizeCallLines } from "./call-summary.ts";
-import { handleThinkingToggleTerminalInput } from "./thinking-toggle.ts";
+import { handleThinkingToggleTerminalInput, startCompact } from "./thinking-toggle.ts";
 import { suppressThinkingToggleStatus } from "./status-line.ts";
 import { dimUnstyledSpans, stripSgrBackgrounds, stripSgrForegrounds } from "./sgr.ts";
 import { createTracelineTuiOwner } from "./tui-owner.ts";
@@ -1136,7 +1136,7 @@ export default function piTraceline(pi: ExtensionAPI) {
       /* Traceline display work must never block write execution. */
     }
   });
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     if (!tuiOwner.claim(ctx)) return;
     clearPatchTimer();
     clearWriteCallSnapshots();
@@ -1144,12 +1144,12 @@ export default function piTraceline(pi: ExtensionAPI) {
     resetRevealedFolds();
     renderCache.reset();
     g.__tracelinePatchVersion = g.__tracelineAssistantPatchVersion = undefined; // rebind both adapters on reload
-    g.__tracelineChat = undefined;
-    g.__tracelineTui = undefined;
+    g.__tracelineChat = g.__tracelineTui = undefined;
     configureSizeThresholds(config);
     g.__tracelineGetTheme = () => ctx.ui.theme;
     captureTui(ctx.ui, "__pi_traceline_capture", (tui) => {
       g.__tracelineTui = tui;
+      if (event.reason !== "reload" && config.startCompact !== false) startCompact(tui, pi); // §9.12
       if (tryPatch()) tui.requestRender();
       else schedulePatches();
     });

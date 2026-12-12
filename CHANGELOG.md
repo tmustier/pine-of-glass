@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Traceline starts every new, resumed or forked session on the trace. Pi saves reasoning
+  visibility once for all sessions, so showing reasoning in one session used to open the
+  next one in the full view until you pressed `Ctrl+T`. `/reload` keeps the current view,
+  and `"startCompact": false` in `pi-traceline.json` restores the old behaviour.
+
 ## 0.19.0 (2026-12-12)
 
 - Cachemire runs a 1-hour cache clock for `claude-code` (pi-claude-code) calls. Claude Code
