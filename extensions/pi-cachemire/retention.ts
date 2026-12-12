@@ -113,6 +113,8 @@ export const RETENTION_EVIDENCE_SOURCES = {
     reviewedOn: "8 September 2026",
     detail: "all-model automatic caching, guaranteed 5-minute TTL and 1-hour maximum",
   },
+  "pi-claude-code": { label: "pi-claude-code request rewriting", url: "https://github.com/Nexcade/pi-claude-code/blob/b2b5eb2/src/claude-cli.ts",
+    reviewedOn: "12 December 2026", detail: "Claude Code requests carry 1-hour `cache_control` breakpoints" },
   "installed-pi": {
     label: "Installed Pi request builders and model records",
     url: undefined,
@@ -200,6 +202,10 @@ export const RETENTION_POLICIES: readonly RetentionPolicy[] = [
       ? anthropicContract(input.ttlMs, "observed")
       : undefined,
   },
+  { route: "Claude Code subscription (pi-claude-code)", evidence: "route only: Claude Code sends the request itself, so no payload reaches Pi",
+    behavior: `activate the 1-hour TTL after a cache read or write, plus ${formatDuration(ANTHROPIC_GRACE_MS)} grace`,
+    sourceIds: ["pi-claude-code", "anthropic-ttl-probe"], activation: "read-or-write",
+    resolveModel: (input) => onRoute(input, "claude-code", "claude-code-stream-json") ? anthropicContract(TTL_LONG_MS, "inferred") : undefined },
   {
     route: `OpenAI or OpenAI Codex, GPT-5.${OPENAI_MINIMUM_MINOR}+ or GPT-6`,
     evidence: "documented `prompt_cache_options.ttl` default",

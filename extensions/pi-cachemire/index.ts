@@ -35,7 +35,7 @@ import {
   restoreLineageSnapshots,
 } from "./lineage.ts";
 import { renderBreakingLine, renderHeldLine, renderLedger, renderMissLine, renderRunSummary } from "./render.ts";
-import { confirmedWindow, retentionForRequest, type RetentionMatch } from "./retention.ts";
+import { confirmedWindow, retentionForModel, retentionForRequest, type RetentionMatch } from "./retention.ts";
 import {
   recordBilledThinking,
   restoreBilledThinking,
@@ -402,9 +402,9 @@ export default function piCachemire(pi: ExtensionAPI): void {
     const now = Date.now();
     const previous = s.baseline;
     const d = drift(s, ctx);
-    const requestAt = pending?.requestAt ?? now;
+    const requestAt = pending?.requestAt ?? message.timestamp; // Claude Code skips the request hook.
     const thinkingLevel = pi.getThinkingLevel();
-    const window = confirmedWindow(pending?.retention, usage) ?? UNKNOWN_WINDOW;
+    const window = confirmedWindow(pending ? pending.retention : retentionForModel(message.provider, message.model, message.api), usage) ?? UNKNOWN_WINDOW;
     // Anchor at the response start, not its end: a 4m thinking block must not show 5m left
     // on a prefix written before it started.
     const refreshedAt = ended?.respondedAt ?? requestAt;
