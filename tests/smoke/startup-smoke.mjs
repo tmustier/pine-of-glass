@@ -6,7 +6,8 @@
 //   3. /reload leaves exactly one estimator block,
 //   4. traceline announces itself (extension loaded without crashing the TUI),
 //   5. the explicit Meantime feature flag enables /pace through real Pi,
-//   6. /pace and /cache render, and both survive the Ctrl+T visibility update.
+//   6. /pace and /cache render, and both survive the Ctrl+T visibility update,
+//   7. the session starts on the trace: reasoning is hidden without a keypress.
 // Local-only: needs tmux and the linked Pi runtime. Exits non-zero on failure.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -47,6 +48,14 @@ function waitFor(label, predicate, timeoutMs = 30000) {
     sleep(500);
   }
   assert.fail(`${label}: condition not met within ${timeoutMs}ms\n${pane}`);
+}
+
+function hideThinkingBlock() {
+  try {
+    return JSON.parse(readFileSync(join(fixtureHome, ".pi", "agent", "settings.json"), "utf8")).hideThinkingBlock;
+  } catch {
+    return undefined;
+  }
 }
 
 function check(label, condition, detail) {
@@ -149,6 +158,11 @@ try {
   check("repo traceline extension loaded", extensions.includes("pi-traceline"));
   check("repo meantime extension loaded", extensions.includes("pi-meantime"));
 
+  // 7. The fresh HOME has no settings, so Pi's own default shows reasoning. Traceline
+  // starts the session on the trace through Pi's toggle, which persists the setting.
+  waitFor("session starts with reasoning hidden", () => hideThinkingBlock() === true);
+  check("starting on the trace leaves no status caption", !/Thinking blocks: (hidden|visible)/.test(capture()));
+
   // 2. Mode switching via the slash command actually changes the rendered block.
   run(["tmux", "send-keys", "-t", session, "/contextimate compact", "Enter"]);
   waitFor("compact mode", compactScanRow);
@@ -185,14 +199,9 @@ try {
   // Traceline suppresses pi's "Thinking blocks: hidden/visible" status caption (design
   // language §9.11), so the on-screen text can no longer signal the toggle. The proof
   // the keypress landed is pi persisting hideThinkingBlock into the fixture HOME's
-  // settings.json; only then is the caption's absence meaningful.
-  waitFor("ctrl+t persisted hideThinkingBlock", () => {
-    try {
-      return JSON.parse(readFileSync(join(fixtureHome, ".pi", "agent", "settings.json"), "utf8")).hideThinkingBlock === true;
-    } catch {
-      return false;
-    }
-  });
+  // settings.json; only then is the caption's absence meaningful. The session started
+  // hidden (7), so this press shows reasoning.
+  waitFor("ctrl+t persisted hideThinkingBlock", () => hideThinkingBlock() === false);
   sleep(1500); // settle: native visibility update and traceline status suppression
   pane = capture({ visibleOnly: true });
   check(
