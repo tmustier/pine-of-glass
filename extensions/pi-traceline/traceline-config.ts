@@ -1,6 +1,6 @@
 // Traceline's family config (design language §6, §9.13, §9.14): the size thresholds,
-// the drill shortcut, the ledger reveal policy and the starting view (§9.12), parsed at the boundary. Every field
-// is optional because user and project files layer over each other.
+// the drill shortcut, the ledger reveal policy and the starting view (§9.12), parsed at
+// the boundary. Every field is optional because user and project files layer over each other.
 import { isJsonObject, positiveNumberValue, stringValue } from "../_lib/boundary.ts";
 
 export type TracelineConfig = {
