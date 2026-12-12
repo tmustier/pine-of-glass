@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.19.0 (2026-12-12)
+
 - Cachemire runs a 1-hour cache clock for `claude-code` (pi-claude-code) calls. Claude Code
   sends the request itself, so Cachemire takes the TTL from the route and times the call
   from the message start. The clock previously stayed hidden as `retention unknown`.
