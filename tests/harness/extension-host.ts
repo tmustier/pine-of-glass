@@ -61,7 +61,7 @@ export class RecordedUi {
     }
   };
 
-  widgetLines(key: string, width = 80): string[] | undefined {
+  widgetLines(key: string, width = 80): readonly string[] | undefined {
     const widget = this.widgets.get(key);
     if (widget === undefined) return undefined;
     return Array.isArray(widget) ? widget : widget.render(width);

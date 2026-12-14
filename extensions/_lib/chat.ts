@@ -62,6 +62,7 @@ export interface ToolRowDataLike {
 }
 
 export interface ToolRowLike extends ToolRowDataLike {
+  argsPending?: boolean;
   render: (width: number) => string[];
   setExpanded: (expanded: boolean) => void;
 }

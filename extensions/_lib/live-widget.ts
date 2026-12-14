@@ -16,7 +16,7 @@ export class LiveWidget implements Component {
     if (this.text.getText() !== previous) this.tui.requestRender();
   }
 
-  render(width: number): string[] {
+  render(width: number): ReturnType<Component["render"]> {
     return this.text.render(width);
   }
 
