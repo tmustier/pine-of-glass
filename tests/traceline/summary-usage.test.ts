@@ -5,10 +5,17 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { isJsonObject } from "../../extensions/_lib/boundary.ts";
 import piTraceline from "../../extensions/pi-traceline/index.ts";
 import { gistFor } from "../../extensions/pi-traceline/summaries.ts";
-import { summaryCostStatus, SUMMARY_ENTRY, SUMMARY_USAGE_ENTRY } from "../../extensions/pi-traceline/summary-usage.ts";
+import {
+  SIDE_CALL_ENTRY,
+  summaryCostStatus,
+  SUMMARY_ENTRY,
+  SUMMARY_USAGE_ENTRY,
+  SUMMARY_USAGE_KIND,
+} from "../../extensions/pi-traceline/summary-usage.ts";
 import { hostExtension, IsolatedProject, type HostedExtension } from "../harness/extension-host.ts";
+import type { ExtensionAPI, SessionManager as Session } from "@earendil-works/pi-coding-agent";
 import { assistantMessage, expectGolden } from "../helpers.ts";
-import { PROVIDER, REPORTED_USAGE, summaryModel, type Asked } from "./summary-fixtures.ts";
+import { PROVIDER, REPORTED_USAGE, summaryModel, withoutAppendUsage, type Asked } from "./summary-fixtures.ts";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
 
@@ -17,8 +24,9 @@ async function withSummaries(reply: string | Error | undefined, check: (host: Ho
   const asked: Asked[][] = [];
   project.writeUserConfig("pi-traceline", { summaries: { model: `${PROVIDER}/gist` } });
   const host = await hostExtension((pi) => {
-    summaryModel(pi, asked, reply);
-    piTraceline(pi);
+    const legacy = withoutAppendUsage(pi);
+    summaryModel(legacy, asked, reply);
+    piTraceline(legacy);
   }, { project });
   try { await check(host, asked); }
   finally { await host.dispose(); project.dispose(); }
@@ -74,7 +82,7 @@ for (const hasTokens of [true, false]) {
         ...(hasTokens ? REPORTED_USAGE : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 }),
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       };
-      const host = await hostExtension((pi) => { summaryModel(pi, asked, undefined, 0, usage); piTraceline(pi); }, { project });
+      const host = await hostExtension((pi) => { const legacy = withoutAppendUsage(pi); summaryModel(legacy, asked, undefined, 0, usage); piTraceline(legacy); }, { project });
       try {
         gistFor("command", "a usable reply", true);
         await settle();
@@ -111,7 +119,7 @@ for (const model of [false, "missing-provider/missing-model"]) {
       sessionManager.appendCustomEntry(SUMMARY_USAGE_ENTRY, { ...request, phase: "reported", usage: REPORTED_USAGE });
       sessionManager.appendCustomEntry(SUMMARY_ENTRY, { key: "command:old", gist: "a saved gist", requestId: request.requestId });
       const asked: Asked[][] = [];
-      const host = await hostExtension((pi) => { summaryModel(pi, asked); piTraceline(pi); }, { project, sessionManager });
+      const host = await hostExtension((pi) => { const legacy = withoutAppendUsage(pi); summaryModel(legacy, asked); piTraceline(legacy); }, { project, sessionManager });
       try {
         assert.equal(host.ui.statuses.get("traceline-summaries"), "summaries $0.013 extra");
         await settle();
@@ -128,7 +136,7 @@ test("a new session clears its predecessor's cost and cannot receive a late bill
   try {
     project.writeUserConfig("pi-traceline", { summaries: { model: `${PROVIDER}/gist` } });
     const asked: Asked[][] = [];
-    const host = await hostExtension((pi) => { summaryModel(pi, asked, undefined, 300); piTraceline(pi); }, { project });
+    const host = await hostExtension((pi) => { const legacy = withoutAppendUsage(pi); summaryModel(legacy, asked, undefined, 300); piTraceline(legacy); }, { project });
     try {
       gistFor("command", "a request from the previous session", true);
       await new Promise((resolve) => setTimeout(resolve, 280));
@@ -169,5 +177,138 @@ test("summary cost status preserves uncertainty, tiny charges and whole-file cos
   session.branch(root);
   session.appendCustomEntry(SUMMARY_USAGE_ENTRY, { requestId: "active", phase: "reported", usage: REPORTED_USAGE });
   shown.push(`including abandoned branch: ${summaryCostStatus(session.getEntries())}`);
+  session.newSession();
+  session.appendCustomEntry(SUMMARY_USAGE_ENTRY, { requestId: "counted", phase: "started" });
+  session.appendUsage(SUMMARY_USAGE_KIND, PROVIDER, "gist", REPORTED_USAGE);
+  session.appendCustomEntry(SIDE_CALL_ENTRY, { kind: SUMMARY_USAGE_KIND, requestId: "counted" });
+  shown.push(`counted by Pi: ${summaryCostStatus(session.getEntries())}`);
+  session.appendCustomEntry(SUMMARY_USAGE_ENTRY, { requestId: "pending", phase: "started" });
+  session.appendCustomEntry(SIDE_CALL_ENTRY, { kind: "other-extension", requestId: "pending" });
+  shown.push(`counted and unreported: ${summaryCostStatus(session.getEntries())}`);
   expectGolden("traceline-summary-costs.txt", shown.join("\n"));
+});
+
+/**
+ * A Pi with `pi.appendUsage(record)`: the host's own where it has one, else (the locked dev
+ * Pi predates it) a write through the session manager's usage entry, as newer hosts do.
+ */
+function withAppendUsage(pi: ExtensionAPI, session: () => Session): ExtensionAPI {
+  if ("appendUsage" in pi && typeof pi.appendUsage === "function") return pi;
+  return Object.assign(pi, {
+    appendUsage({ kind, provider, model, usage }: { kind: string; provider: string; model: string; usage: typeof REPORTED_USAGE }) {
+      session().appendUsage(kind, provider, model, usage);
+    },
+  });
+}
+
+async function withModernSummaries(reply: string | Error | undefined, check: (host: HostedExtension, asked: Asked[][]) => Promise<void>) {
+  const project = new IsolatedProject();
+  const asked: Asked[][] = [];
+  project.writeUserConfig("pi-traceline", { summaries: { model: `${PROVIDER}/gist` } });
+  let session: Session | undefined;
+  const host = await hostExtension((pi) => {
+    const modern = withAppendUsage(pi, () => session!);
+    summaryModel(modern, asked, reply);
+    piTraceline(modern);
+  }, { project });
+  session = host.session.sessionManager;
+  try { await check(host, asked); }
+  finally { await host.dispose(); project.dispose(); }
+}
+
+test("on a host with appendUsage, Pi's total counts the request once and the status adds nothing", async () => {
+  await withModernSummaries(undefined, async (host) => {
+    const sessionManager = host.session.sessionManager;
+    sessionManager.appendMessage({ role: "user", content: "a prompt", timestamp: Date.now() });
+    const parentTurnId = sessionManager.appendMessage(assistantMessage([{ type: "text", text: "An earlier agent response." }], { usage: REPORTED_USAGE }));
+    sessionManager.appendCustomEntry("unrelated-after-turn", {});
+    const nativeCost = host.session.getSessionStats().cost;
+    gistFor("command", "first command", true);
+    gistFor("thinking", "second item", true);
+    await settle();
+    assert.equal(host.ui.statuses.get("traceline-summaries"), undefined, "counted usage is not extra");
+    assert.ok(Math.abs(host.session.getSessionStats().cost - nativeCost - REPORTED_USAGE.cost.total) < 1e-9, "Pi's total counts the request once");
+    const entries = sessionManager.getEntries();
+    const usage = entries.filter((entry) => entry.type === "usage");
+    assert.equal(usage.length, 1);
+    assert.ok(usage[0]?.type === "usage");
+    assert.equal(usage[0].kind, SUMMARY_USAGE_KIND);
+    assert.equal(usage[0].provider, PROVIDER);
+    assert.equal(usage[0].model, "gist");
+    assert.deepEqual(usage[0].usage, REPORTED_USAGE);
+    const sideCall = entries[entries.indexOf(usage[0]) + 1];
+    assert.ok(sideCall?.type === "custom" && sideCall.customType === SIDE_CALL_ENTRY && isJsonObject(sideCall.data), "the side-call record follows its usage");
+    const started = entries.filter((entry) => entry.type === "custom" && entry.customType === SUMMARY_USAGE_ENTRY);
+    assert.equal(started.length, 1, "a counted request writes no reported record");
+    assert.ok(started[0]?.type === "custom" && isJsonObject(started[0].data));
+    assert.equal(started[0].data.phase, "started");
+    const { latencyMs, ...record } = sideCall.data;
+    assert.ok(typeof latencyMs === "number" && latencyMs >= 0);
+    assert.deepEqual(record, {
+      kind: SUMMARY_USAGE_KIND,
+      provider: PROVIDER,
+      model: "gist",
+      parentTurnId,
+      response: JSON.stringify({ 1: "gist 1", 2: "gist 2" }),
+      stopReason: "stop",
+      requestId: started[0].data.requestId,
+    });
+    assert.equal(host.session.messages.length, 0, "a side call never enters the chat");
+  });
+});
+
+test("on a host with appendUsage, a request without reported usage stays unknown and uncounted", async () => {
+  await withModernSummaries(new Error("fixture transport failure"), async (host) => {
+    const nativeCost = host.session.getSessionStats().cost;
+    gistFor("command", "a failed request", true);
+    await settle();
+    assert.equal(host.ui.statuses.get("traceline-summaries"), "summaries cost unknown (extra)");
+    assert.equal(host.session.getSessionStats().cost, nativeCost);
+    const entries = host.session.sessionManager.getEntries();
+    assert.deepEqual(entries.filter((entry) => entry.type === "usage" || (entry.type === "custom" && entry.customType === SIDE_CALL_ENTRY)), []);
+  });
+});
+
+test("on a host with appendUsage, older extra costs still show and a late reply bills no new session", async () => {
+  const project = new IsolatedProject();
+  try {
+    project.writeUserConfig("pi-traceline", { summaries: { model: `${PROVIDER}/gist` } });
+    const sessionManager = SessionManager.inMemory(project.dir);
+    sessionManager.appendCustomEntry(SUMMARY_ENTRY, { key: "command:old", gist: "a legacy gist", cost: 0.004 });
+    sessionManager.appendCustomEntry(SUMMARY_USAGE_ENTRY, { requestId: "old", phase: "started" });
+    sessionManager.appendCustomEntry(SUMMARY_USAGE_ENTRY, { requestId: "old", phase: "reported", usage: REPORTED_USAGE });
+    const asked: Asked[][] = [];
+    const host = await hostExtension((pi) => {
+      const modern = withAppendUsage(pi, () => sessionManager);
+      summaryModel(modern, asked, undefined, 300);
+      piTraceline(modern);
+    }, { project, sessionManager });
+    try {
+      assert.equal(host.ui.statuses.get("traceline-summaries"), "summaries $0.017 extra + unknown");
+      gistFor("command", "a request from the previous session", true);
+      await new Promise((resolve) => setTimeout(resolve, 280));
+      assert.equal(asked.length, 1);
+      sessionManager.newSession();
+      await host.session.extensionRunner.emit({ type: "session_start", reason: "new" });
+      await settle();
+      assert.deepEqual(sessionManager.getEntries(), [], "the late reply writes nothing into the new session");
+    } finally { await host.dispose(); }
+  } finally { project.dispose(); }
+});
+
+test("summary requests ask the provider not to write a prompt cache", async () => {
+  const project = new IsolatedProject();
+  try {
+    project.writeUserConfig("pi-traceline", { summaries: { model: `${PROVIDER}/gist` } });
+    const retention: unknown[] = [];
+    const host = await hostExtension((pi) => {
+      summaryModel(pi, [], undefined, 0, REPORTED_USAGE, (options) => retention.push(options?.cacheRetention));
+      piTraceline(pi);
+    }, { project });
+    try {
+      gistFor("command", "a command", true);
+      await settle();
+      assert.deepEqual(retention, ["none"]);
+    } finally { await host.dispose(); }
+  } finally { project.dispose(); }
 });

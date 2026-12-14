@@ -1,11 +1,20 @@
 // Summaries (design language §9.15, experimental): gists of cut commands and thinking.
 // Off unless the user's own config enables them; cached gists live in session entries.
 import { createHash, randomUUID } from "node:crypto";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { Usage } from "@earendil-works/pi-ai";
+import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
 
 import { isJsonObject } from "../_lib/boundary.ts";
 import { configPaths, readJsonConfig } from "../_lib/config.ts";
-import { summaryCostStatus, SUMMARY_ENTRY, SUMMARY_USAGE_ENTRY, type SummaryUsageRecord } from "./summary-usage.ts";
+import {
+  SIDE_CALL_ENTRY,
+  summaryCostStatus,
+  SUMMARY_ENTRY,
+  SUMMARY_USAGE_ENTRY,
+  SUMMARY_USAGE_KIND,
+  type SummarySideCallRecord,
+  type SummaryUsageRecord,
+} from "./summary-usage.ts";
 
 export type GistKind = "command" | "thinking";
 const DEFAULT_MODEL = "openai-codex/gpt-6-luna";
@@ -31,6 +40,24 @@ let summarize: Summarize | undefined;
 /** Return a cached gist, or queue settled text for the next batch when enabled. */
 export function gistFor(kind: GistKind, text: string, settled: boolean): string | undefined {
   return summarize?.(kind, text, settled);
+}
+
+type AppendUsage = (record: { kind: string; provider: string; model: string; usage: Usage }) => void;
+
+/** Pi's `appendUsage` where the host has it; older hosts leave summary costs to Traceline. */
+function hostAppendUsage(pi: ExtensionAPI): AppendUsage | undefined {
+  // The locked dev Pi predates `pi.appendUsage(record)`, so its type cannot name it;
+  // tests/traceline/summary-usage.test.ts covers hosts with and without it.
+  const appendUsage: unknown = "appendUsage" in pi ? pi.appendUsage : undefined;
+  if (typeof appendUsage !== "function") return undefined;
+  return (record) => { appendUsage.call(pi, record); };
+}
+
+function latestMessageId(branch: readonly SessionEntry[]): string | null {
+  for (let index = branch.length - 1; index >= 0; index--) {
+    if (branch[index]!.type === "message") return branch[index]!.id;
+  }
+  return null;
 }
 
 /** Install summaries for the TUI owner's sessions; headless children leave them alone. */
@@ -62,6 +89,7 @@ export function installSummaries(pi: ExtensionAPI, owns: () => boolean, changed:
       if (ctx.hasUI) ctx.ui.notify(`traceline summaries are off: no model ${name}`, "warning");
       return;
     }
+    const appendUsage = hostAppendUsage(pi);
     const gists = new Map<string, string | undefined>();
     const waiting: Item[] = [];
     let asking = 0;
@@ -75,23 +103,42 @@ export function installSummaries(pi: ExtensionAPI, owns: () => boolean, changed:
       try {
         const items = batch.map(({ kind, text }, index) => ({ id: String(index + 1), kind, text }));
         const request = { requestId: randomUUID(), model: `${model.provider}/${model.id}`, items: batch.length };
+        const parentTurnId = latestMessageId(ctx.sessionManager.getBranch());
         pi.appendEntry<SummaryUsageRecord>(SUMMARY_USAGE_ENTRY, { ...request, phase: "started" });
         updateCosts();
         let value: unknown;
         try {
+          const launched = Date.now();
+          // A standalone batch shares no prefix with a later one, so a cache write is waste.
           const answer = await ctx.modelRegistry.streamSimple(model, {
             systemPrompt: SYSTEM,
-            messages: [{ role: "user", content: JSON.stringify(items), timestamp: Date.now() }],
-          }, { reasoning: "low" }).result();
+            messages: [{ role: "user", content: JSON.stringify(items), timestamp: launched }],
+          }, { reasoning: "low", cacheRetention: "none" }).result();
           if (stopped) return;
+          const latencyMs = Date.now() - launched;
           const usage = answer.usage;
+          const text = answer.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
           // Pi can turn a provider failure into an answer with placeholder zero usage.
           // Without token or cost evidence, the request's cost stays unknown.
           if (usage.input + usage.output + usage.cacheRead + usage.cacheWrite > 0 || usage.totalTokens > 0 || usage.cost.total > 0) {
-            pi.appendEntry<SummaryUsageRecord>(SUMMARY_USAGE_ENTRY, { ...request, phase: "reported", usage, stopReason: answer.stopReason });
+            if (appendUsage) {
+              // Pi counts this usage in its own total; the side-call record settles the request.
+              appendUsage({ kind: SUMMARY_USAGE_KIND, provider: answer.provider, model: answer.model, usage });
+              pi.appendEntry<SummarySideCallRecord>(SIDE_CALL_ENTRY, {
+                kind: SUMMARY_USAGE_KIND,
+                provider: answer.provider,
+                model: answer.model,
+                parentTurnId,
+                latencyMs,
+                response: text,
+                stopReason: answer.stopReason,
+                requestId: request.requestId,
+              });
+            } else {
+              pi.appendEntry<SummaryUsageRecord>(SUMMARY_USAGE_ENTRY, { ...request, phase: "reported", usage, stopReason: answer.stopReason });
+            }
             updateCosts();
           }
-          const text = answer.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
           value = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
         } catch {
           // A failed request or unreadable reply answers nothing; do not ask again.
