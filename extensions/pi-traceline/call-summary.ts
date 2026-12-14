@@ -2,7 +2,7 @@ import { ansiEndIndex, stripAnsi } from "../_lib/ansi.ts";
 import { SEP } from "../_lib/style.ts";
 
 /** Flatten call-only rendering; results and expanded geometry remain native. */
-export function summarizeCallLines(lines: string[]): string | undefined {
+export function summarizeCallLines(lines: readonly string[]): string | undefined {
   const visible = lines.filter((line) => stripAnsi(line).trim().length > 0);
   if (visible.length === 0) return undefined;
   return visible.map((line, index) => {

@@ -19,7 +19,8 @@ test("contextReport lists sections, skills and tools, counted with the user's co
   const localRules = "# Local\nKeep changes small.";
   writeFileSync(join(project.home, ".pi", "agent", "AGENTS.md"), globalRules);
   writeFileSync(join(project.dir, "AGENTS.md"), localRules);
-  project.writeProjectConfig("pi-contextimate", { defaults: { label: "one char per token", textDenominator: 1, toolDenominator: 1, toolNumerator: "anthropic" } });
+  // Pi may select a model from the environment. Rules override built-ins; defaults do not.
+  project.writeProjectConfig("pi-contextimate", { rules: [{ label: "one char per token", textDenominator: 1, toolDenominator: 1, toolNumerator: "anthropic" }] });
 
   let report: ContextReport | undefined;
   const host = await hostExtension((pi) => {
@@ -66,7 +67,7 @@ test("contextReport lists sections, skills and tools, counted with the user's co
     assert.equal(read.tokens, 138);
     assert.equal(report.sections.find((section) => section.id === "tools")?.tokens, 140);
 
-    project.writeProjectConfig("pi-contextimate", { defaults: { toolNumerator: "openai-cookbook" } });
+    project.writeProjectConfig("pi-contextimate", { rules: [{ toolNumerator: "openai-cookbook" }] });
     await host.session.prompt("/report");
     const openaiRead = report.tools.find((tool) => tool.name === "read");
     assert.ok(openaiRead?.active);

@@ -95,7 +95,9 @@ test("a neighbour's path change refreshes shared directory emphasis", () => {
   chat(step([a, b]), a, b); equal([a, b]);
   const before = b.render(80);
   a.updateArgs({ path: "/tmp/project/other/a.ts" });
-  equal([a, b]); assert.notDeepEqual(b.render(80), before);
+  // The neighbour can paint before the changed row flushes its pending args.
+  assert.notDeepEqual(b.render(80), before);
+  equal([a, b]);
 });
 
 test("same-step repeated calls follow changed sibling status without touching another step", () => {

@@ -31,7 +31,7 @@ const themeModule = await import(pathToFileURL(join(
   }) => void;
 };
 const theme = themeModule.theme;
-const plain = (lines: string[]) => lines.map((line) => stripAnsi(line).trimEnd());
+const plain = (lines: readonly string[]) => lines.map((line) => stripAnsi(line).trimEnd());
 
 function switchTheme(name: string, container: Container): void {
   assert.equal(themeModule.setTheme(name).success, true);
@@ -150,7 +150,7 @@ test("SDK-created cache and pace ledgers recolour without rewriting historical f
       const palette = [0x000000, 0xaa3333, 0x33aa33, 0xaaaa33, 0x3333aa, 0xaa33aa, 0x33aaaa, 0xaaaaaa,
         0x555555, 0xff7777, 0x77ff77, 0xffff77, 0x7777ff, 0xff77ff, 0x77ffff, 0xffffff]
         .map((color) => ({ r: color >> 16, g: (color >> 8) & 255, b: color & 255 }));
-      const frames: string[][] = [];
+      const frames: (readonly string[])[] = [];
       for (const colors of [{}, { background: { r: 20, g: 20, b: 20 } },
         { background: { r: 20, g: 20, b: 20 }, palette },
         { background: { r: 245, g: 245, b: 245 }, palette }]) {

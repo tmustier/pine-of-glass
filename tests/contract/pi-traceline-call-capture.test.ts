@@ -20,7 +20,7 @@ import { summarizeCallLines } from "../../extensions/pi-traceline/call-summary.t
 const WIDE = 10_000;
 const piRoot = resolve(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "..");
 
-type CallRenderer = { render(width: number): string[] };
+type CallRenderer = { render(width: number): readonly string[] };
 type CaptureProbe = { call: CallRenderer; widths: number[] };
 type ToolRowWithCall = { callRendererComponent?: CallRenderer };
 type ToolRenderers = ConstructorParameters<typeof pi.ToolExecutionComponent>[4];
@@ -31,7 +31,7 @@ function recorded(call: CallRenderer): CaptureProbe {
   return { widths, call: { render: (width: number) => (widths.push(width), call.render(width)) } };
 }
 
-function wideLines(call: CallRenderer): string[] {
+function wideLines(call: CallRenderer): readonly string[] {
   return call.render(WIDE);
 }
 

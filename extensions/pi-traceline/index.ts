@@ -114,7 +114,7 @@ const TOOL_PREFIX_VISIBLE_WIDTH = TOOL_INDENT.length + 2 + 1 + TOOL_AFTER_BULLET
 // The block nests on both sides (§9.1): a 2-column right inset mirrors the left
 // gutter, so the suffix column never touches the terminal edge.
 const TOOL_RIGHT_MARGIN = 2;
-const TOOL_ROW_PATCH_VERSION = 30;
+const TOOL_ROW_PATCH_VERSION = 31;
 const ASSISTANT_ROW_PATCH_VERSION = 8;
 
 // --- theme-derived ink (design language §3) --------------------------------------------

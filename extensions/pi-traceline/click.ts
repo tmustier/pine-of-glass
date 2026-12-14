@@ -33,12 +33,21 @@ export interface TraceMouseHost {
 export interface TraceMousePrototype extends ToolRowPrototypeLike, RowMousePrototype<ToolRowLike> {
   render: ToolRowLike["render"];
   setExpanded: ToolRowLike["setExpanded"];
+  updateArgs?: (args: unknown) => void;
+  __tracelineOriginalUpdateArgs?: (args: unknown) => void;
 }
 
 export function installTraceMouse(
   proto: TraceMousePrototype, cache: TraceRenderCache, host: TraceMouseHost, topologyChanged: () => void,
 ): void {
   const original = proto.__tracelineOriginalUpdateDisplay ??= proto.updateDisplay;
+  // Pi #9265 defers updateDisplay until native render. A neighbour can read
+  // this row's path before then, and compact rows skip native render entirely.
+  const updateArgs = proto.__tracelineOriginalUpdateArgs ??= proto.updateArgs;
+  if (updateArgs) proto.updateArgs = function (this: ToolRowLike, args) {
+    cache.dirty(this);
+    updateArgs.call(this, args);
+  };
   const expansions = new WeakMap<ToolRowLike, unknown>();
   proto.updateDisplay = function (this: ToolRowLike, ...args: unknown[]) {
     cache.dirty(this);
@@ -46,7 +55,11 @@ export function installTraceMouse(
     return original.apply(this, args);
   };
   installRowMouse(proto, {
-    renderTrace: (row, width) => host.isCompact(row) ? host.renderTrace(row, width) : undefined,
+    renderTrace: (row, width) => {
+      if (!host.isCompact(row)) return undefined;
+      if (row.argsPending) proto.updateDisplay.call(row);
+      return host.renderTrace(row, width);
+    },
     decorateNative: host.decorateNative,
     click(row, layout, event) {
       if (!layout) return false;
