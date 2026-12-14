@@ -1277,16 +1277,27 @@ gist. Each request records its id, model and item count before dispatch, then it
 full reported usage and estimated cost before parsing the reply. Gists refer to
 that request rather than allocate shares of its cost. A request without reported
 usage remains unknown, including a transport failure or a reply received after
-its session ended. Late replies never write into a different session.
+its session ended. Late replies never write into a different session. A batch
+shares no prompt prefix with the next, so each request asks for no prompt cache
+(`cacheRetention: "none"`).
 
-Pi's session total stays unchanged. Traceline shows its separate summary cost in
-Pi's native footer status slot: `summaries $0.001 extra`. A positive amount that
+On a Pi with `pi.appendUsage`, the reported usage goes to Pi as a
+`traceline_summary` usage entry, so Pi's own session total and `/session` count
+it once. A `side-call` custom entry follows it at once with the provider, model,
+latency, stop reason, the reply's text, the request id and `parentTurnId`, the
+latest message entry on the branch when the request launched. Neither enters the
+chat or the model's context. The side-call settles its request, so the footer
+never counts it again.
+
+On an older Pi, the session total stays unchanged. Traceline shows its separate
+summary cost in Pi's native footer status slot: `summaries $0.001 extra`. A positive amount that
 would round to zero reads `<$0.001`, using the money grammar's smallest displayed
 unit (§4). Unreported usage adds `+ unknown`; when nothing has reported a cost,
 the status reads `summaries cost unknown (extra)`. Older per-gist cost shares
 contribute their known amounts with `+ unknown`, because missing replies could
 have incurred unrecorded costs. They are never counted again for a request-bound
-gist.
+gist. On a newer Pi the status shows only what Pi's total lacks: costs
+saved by an older Pi, and requests still without a usage report.
 
 The status totals the whole session file, including abandoned branches, as Pi's
 own cost total does. It restores on reload or resume even when new summaries are

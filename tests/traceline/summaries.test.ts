@@ -16,7 +16,7 @@ import { installThinkingPreviews } from "../../extensions/pi-traceline/thinking-
 import { assistantMessage } from "../helpers.ts";
 import { hostExtension, IsolatedProject, type HostedExtension } from "../harness/extension-host.ts";
 import { nativeBashLines } from "./runtime-fixtures.ts";
-import { PROVIDER, summaryModel, type Asked } from "./summary-fixtures.ts";
+import { PROVIDER, summaryModel, withoutAppendUsage, type Asked } from "./summary-fixtures.ts";
 
 const { renderTraceRow, setTracelineThemeGetter } = internals;
 initTheme(undefined, false);
@@ -39,8 +39,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 async function hosted(project: IsolatedProject, asked: Asked[][], check: (host: HostedExtension) => Promise<void>, reply?: string | Error, sessionManager?: HostedExtension["session"]["sessionManager"]) {
   const host = await hostExtension((pi) => {
-    summaryModel(pi, asked, reply);
-    piTraceline(pi);
+    // These gists assert the separate footer cost of a Pi without appendUsage.
+    const legacy = withoutAppendUsage(pi);
+    summaryModel(legacy, asked, reply);
+    piTraceline(legacy);
   }, { project, sessionManager });
   try {
     await check(host);

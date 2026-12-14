@@ -400,7 +400,9 @@ A command that had to be cut or wrapped gets a line under it, starting with `≈
 - Each gist is saved in the session, so reopening the session shows the same gists without asking again.
 - Traceline records each request's full usage and estimated cost before reading its reply, including partial or unusable replies.
 
-Summary costs stay outside Pi's own session total. Traceline shows them separately in the footer, for example `summaries $0.001 extra`. A positive cost too small to display reads `<$0.001`.
+- Summary requests ask the provider not to write a prompt cache: one batch shares no prompt with the next.
+
+On a Pi with `pi.appendUsage`, summary costs go into Pi's own session total and `/session`, recorded as `traceline_summary` usage with a `side-call` entry beside it, and the footer adds nothing for them. On an older Pi, summary costs stay outside Pi's total and Traceline shows them separately in the footer, for example `summaries $0.001 extra`. A positive cost too small to display reads `<$0.001`. Costs saved under an older Pi keep showing as extra on a newer one, because Pi's total never counted them.
 
 `+ unknown` means some usage has no reported cost. A failed or interrupted request can leave no usage report. Older sessions saved only the cost shares of usable gists, so their known amounts also carry `+ unknown`. Request costs restore when you reopen the session, even if new summaries are disabled or their model is unavailable.
 

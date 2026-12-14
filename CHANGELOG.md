@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Traceline summaries ask for no prompt cache (`cacheRetention: "none"`); a batch never
+  reuses the previous one's prompt. On a Pi with `pi.appendUsage`, each request's usage
+  joins Pi's own session total as `traceline_summary` usage, followed by a `side-call`
+  entry (provider, model, parent turn, latency, reply text, stop reason, request id). The
+  footer then shows only costs saved by an older Pi and requests without a usage report.
+  Older Pis keep the separate `summaries … extra` accounting.
+
 ## 0.19.1 (2026-12-12)
 
 - Traceline starts every new, resumed or forked session on the trace. Pi saves reasoning
