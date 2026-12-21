@@ -992,7 +992,8 @@ next session at z2. When a session starts (new, resumed or forked) with reasonin
 visible, Traceline runs Pi's own thinking toggle once, so the state, the saved setting
 and the rows match a Ctrl+T press, and the caption is suppressed as in §9.11. A reload
 keeps the view on screen. `"startCompact": false` in the family config keeps Pi's
-saved setting instead.
+saved setting instead. The first frame is already z0: a resumed transcript never
+flashes native rows before the trace.
 
 Ctrl+T is decisive over z1: when Pi's global Ctrl+O expansion is active,
 Traceline first collapses that expansion, then lets Pi's native reasoning toggle run.

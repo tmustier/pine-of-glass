@@ -34,6 +34,7 @@ import { clearNestedCaptures, recordNestedEnd, recordNestedStart } from "./neste
 import { ledgerLines } from "./ledger.ts";
 import { noticeBody } from "./notice-rows.ts";
 import { installRowMouse, type RowLayout } from "./row-mouse.ts";
+import { patchPiRowClasses } from "./row-classes.ts";
 import { installVocabulary } from "./vocabulary-layers.ts";
 import { installSummaries } from "./summaries.ts";
 import { TraceRenderCache } from "./render-cache.ts";
@@ -114,9 +115,9 @@ const {
   railPrefix, readRun, renderTraceRow, repetitionRun, rowLines,
 } = live;
 
-function adoptNoticeRow(child: unknown): boolean {
-  if (!isNoticeRow(child)) return false;
-  const patched = installRowMouse<NoticeRowLike, RowLayout>(Object.getPrototypeOf(child), {
+const adoptNoticeRow = (child: unknown) => isNoticeRow(child) && patchNoticePrototype(Object.getPrototypeOf(child));
+function patchNoticePrototype(proto: Parameters<typeof installRowMouse<NoticeRowLike, RowLayout>>[0]): boolean {
+  const patched = installRowMouse<NoticeRowLike, RowLayout>(proto, {
     renderTrace(row, width) {
       if (!thinkingHidden() || row._expanded) return undefined;
       const theme = currentTheme();
@@ -140,7 +141,7 @@ function adoptNoticeRow(child: unknown): boolean {
 // --- collapsed thinking previews (issue #14, pi-native rendering) ----------------------
 
 function patchAssistantRowPrototype(proto: AssistantRowPrototypeLike): void {
-  if (!proto || typeof proto.render !== "function") return;
+  if (assistantPatchInstalled() || !proto || typeof proto.render !== "function") return;
   installAssistantCacheHook(proto, (row) => {
     try { installThinkingPreviews(row); } catch { /* keep Pi's native render */ }
   }, (row) => { renderCache.dirty(row); topologyChanged(); });
@@ -189,14 +190,11 @@ function tryPatch(): boolean {
   try {
     const sibs = chatChildren();
     if (!Array.isArray(sibs)) return false;
-    if (!toolWasPatched) {
-      const row = sibs.find(isToolRow);
-      if (row) patchToolRowPrototype(Object.getPrototypeOf(row));
-    }
-    if (!assistantWasPatched) {
-      const assistant = sibs.find(isAssistantRow);
-      if (assistant) patchAssistantRowPrototype(Object.getPrototypeOf(assistant));
-    }
+    // Both patches skip a prototype already patched.
+    const row = sibs.find(isToolRow);
+    if (row) patchToolRowPrototype(Object.getPrototypeOf(row));
+    const assistant = sibs.find(isAssistantRow);
+    if (assistant) patchAssistantRowPrototype(Object.getPrototypeOf(assistant));
     for (const row of sibs) {
       noticeWasPatched = adoptNoticeRow(row) || noticeWasPatched;
     }
@@ -339,6 +337,7 @@ export default function piTraceline(pi: ExtensionAPI) {
     captureTui(ctx.ui, "__pi_traceline_capture", (tui) => {
       g.__tracelineTui = tui;
       if (event.reason !== "reload" && config.startCompact !== false) startCompact(tui, pi); // §9.12
+      patchPiRowClasses({ tool: patchToolRowPrototype, assistant: patchAssistantRowPrototype, notice: patchNoticePrototype });
       if (tryPatch()) tui.requestRender();
       else schedulePatches();
     });

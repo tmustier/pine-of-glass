@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.2 (2026-12-21)
+
+- A resumed session's first frame is the trace. Pi draws a resumed transcript just after
+  the session starts, and Traceline restyled Pi's rows only once it saw the first one, so
+  Pi could paint its own rows for a frame before the trace replaced them. Traceline now
+  restyles Pi's row types when the session starts. This also fixes the drill smoke test,
+  which sometimes caught that frame and failed.
+
 ## 0.21.1 (2026-12-21)
 
 - Traceline rows no longer pass escape sequences from session text to the terminal. A
