@@ -1,27 +1,10 @@
 import { stripAnsi } from "../../extensions/_lib/ansi.ts";
-import { test, beforeEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Theme } from "@earendil-works/pi-coding-agent";
 
-import { internals } from "../../extensions/pi-traceline/index.ts";
+import type { ToolRowLike } from "../../extensions/_lib/chat.ts";
 import { compactReadDisplay } from "../../extensions/pi-traceline/path-rows.ts";
-
-const { oneLine, setTracelineChat, setTracelineThemeGetter } = internals;
-const CODES: Record<string, number> = { dim: 245, text: 255, success: 41, warning: 220, accent: 214 };
-const ansi = (role: string) => `\x1b[38;5;${CODES[role]}m`;
-
-function themed(): Theme {
-  return {
-    fg: (role: string, text: string) => `${ansi(role)}${text}\x1b[39m`,
-    bold: (text: string) => text,
-    bg: (_role: string, text: string) => text,
-  } as Theme;
-}
-
-beforeEach(() => {
-  setTracelineChat(undefined);
-  setTracelineThemeGetter(undefined);
-});
+import { CODED_THEME, codedInk as ansi, savedTraceRows } from "./runtime-fixtures.ts";
 
 test("compact read labels parse without swallowing the line range", () => {
   assert.deepEqual(compactReadDisplay("read docs docs/extensions.md:1-200", ":1-200"), {
@@ -36,8 +19,7 @@ test("compact read labels parse without swallowing the line range", () => {
 });
 
 test("compact Pi docs reads keep their label but use ordinary filename ink (§9.5)", () => {
-  setTracelineThemeGetter(() => themed());
-  const comp = {
+  const comp: ToolRowLike = {
     toolName: "read",
     args: { path: "/opt/pi-coding-agent/docs/extensions.md", offset: 1364, limit: 1400 },
     result: { content: [{ type: "text", text: "x".repeat(1437) }], isError: false },
@@ -51,7 +33,7 @@ test("compact Pi docs reads keep their label but use ordinary filename ink (§9.
     },
   };
 
-  const line = oneLine(comp, 100);
+  const line = savedTraceRows([comp], 100, { theme: CODED_THEME })[0]![0]!;
   const visible = stripAnsi(line);
   assert.ok(visible.includes("read docs docs/extensions.md:1364-2763"), visible);
   assert.ok(line.includes(`${ansi("dim")}docs docs/\x1b[39m`), "classification and directory must be dim");

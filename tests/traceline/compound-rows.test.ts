@@ -17,14 +17,18 @@ import { bashCrownedHeads } from "../../extensions/pi-traceline/bash-crowns.ts";
 import { fitBashLines } from "../../extensions/pi-traceline/bash-lines.ts";
 import { commandKeys } from "../../extensions/pi-traceline/record-shell.ts";
 import type { ToolRowLike } from "../../extensions/_lib/chat.ts";
-import { assistantBefore, nativeBashLines } from "./runtime-fixtures.ts";
+import { assistantBefore, CODED_THEME, nativeBashLines, PLAIN_THEME, savedTraceRows, codedInk } from "./runtime-fixtures.ts";
 
-const { oneLine, renderTraceRow, setTracelineChat, setTracelineThemeGetter } = internals;
+const { renderTraceRow, setTracelineChat } = internals;
 
 beforeEach(() => {
   setTracelineChat(undefined);
-  setTracelineThemeGetter(undefined);
 });
+
+// Finished calls as one block, each visible row's lines as text.
+const rowLines = (rows: ToolRowLike[], width: number) =>
+  savedTraceRows(rows, width, { theme: PLAIN_THEME }).map((lines) => lines.map(stripAnsi));
+const rowText = (row: ToolRowLike, width: number) => rowLines([row], width)[0]![0]!;
 
 function bash(command: string, output = "ok", options: { cwd?: string; error?: boolean } = {}): ToolRowLike {
   return {
@@ -102,13 +106,12 @@ test("five searches in one call wrap so every pattern survives; a wide terminal 
   const cwd = `${homedir()}/projects/garage`;
   const command = `cd ${cwd}/.worktrees/verification-presentation && rg -n "quotePack" src/features --type ts && rg -n "doorServices" src/features && rg -n "tenderDesk" src && rg -n "presentation" src/features/cowork && rg -n "contract" src/server`;
   const comp = bash(command, "x".repeat(3_200), { cwd });
-  setTracelineChat({ children: [assistantBefore([comp]), comp] });
-  const narrow = renderTraceRow(comp, 80).map(stripAnsi).slice(1);
+  const narrow = rowLines([comp], 80)[0]!;
   assert.equal(narrow.length, 4, narrow.join("\n"));
   assert.match(narrow[0]!, /^ {2}▏ › \$ cd \.\/\.worktrees\/verification-presentation && {2,}3\.2k ch$/, "the cd reads relative to cwd; cutting it would not have fitted the first command, so it keeps its path");
   for (const pattern of ['"quotePack"', '"doorServices"', '"tenderDesk"']) assert.ok(narrow.join("\n").includes(pattern), pattern);
   assert.match(narrow[3]!, /^ {2}▏ {5}rg -n "tenderDesk" src && rg -n "presentat… rg -n "contract"…$/, "the capped last line packs the remainder by command");
-  const wide = renderTraceRow(comp, 220).map(stripAnsi).slice(1);
+  const wide = rowLines([comp], 220)[0]!;
   assert.equal(wide.length, 1, "a row that fits never wraps");
   assert.match(wide[0]!, /rg -n "contract" src\/server {2,}3\.2k ch$/);
 });
@@ -119,11 +122,10 @@ const DOCS_OUTPUT = "Switched to a new branch 'docs'\n[docs 3f2a1b9] Add docs pa
 
 test("a cramped record row keeps its change, counts what it dropped and keeps the earning command readable (§9.8, §9.10)", () => {
   const comp = bash(DOCS_CHAIN, DOCS_OUTPUT);
-  setTracelineChat({ children: [assistantBefore([comp]), comp] });
-  const wide = renderTraceRow(comp, 200).map(stripAnsi).filter(Boolean);
+  const wide = rowLines([comp], 200)[0]!;
   assert.match(wide[0]!, /› created branch docs · committed 3f2a1b9 · deleted branch docs \$ git switch -c docs/, "a deleted branch says what it deleted");
   for (const width of [80, 84]) {
-    const lines = renderTraceRow(comp, width).map(stripAnsi).filter(Boolean);
+    const lines = rowLines([comp], width)[0]!;
     const shown = lines.join("\n");
     // The deletion goes first, then the oldest; the row says two facts are hidden.
     assert.match(lines[0]!, /^ {2}▏ › committed 3f2a1b9 \+2 \$ git switch -c docs && /, shown);
@@ -136,7 +138,7 @@ test("a cramped record row keeps its change, counts what it dropped and keeps th
   }
   // At 80 the first command is wider than its line: it is cut on a line of its own,
   // ending with its connector, and the row wraps on rather than squeezing every command.
-  assert.match(renderTraceRow(comp, 80).map(stripAnsi).filter(Boolean)[0]!, /printf '# Docs\\n' > DO… &&$/);
+  assert.match(rowLines([comp], 80)[0]![0]!, /printf '# Docs\\n' > DO… &&$/);
 });
 
 test("the command that earned a record keeps the command floor; its siblings give way first (§9.8)", () => {
@@ -187,6 +189,7 @@ test("a folded repetition of a long compound row stays one line: it fits by comm
   const command = `rg -n "quotePack" src/features --type ts && rg -n "doorServices" src/features && rg -n "tenderDesk" src && rg -n "presentation" src/features/cowork`;
   const a = bash(command, "ok");
   const b = bash(command, "ok");
+  // Repetition folds within one assistant step, which only the live transcript has.
   setTracelineChat({ children: [assistantBefore([a, b]), a, b] });
   const folded = renderTraceRow(a, 80).map(stripAnsi);
   assert.equal(folded.length, 2, `two identical calls fold into one ×2 row: ${folded.join("\n")}`);
@@ -200,8 +203,7 @@ test("leading cd prints relative to the row cwd (§9.4)", () => {
   assert.equal(relativizeContextCd("cd ~/other && npm test", "~/repo"), "cd ~/other && npm test");
   assert.equal(relativizeContextCd("npm test && cd ~/repo/x", "~/repo"), "npm test && cd ~/repo/x", "interior cd keeps its text");
   const comp = bash(`cd ${homedir()}/repo/.worktrees/fix && npm test`, "ok", { cwd: `${homedir()}/repo` });
-  setTracelineChat({ children: [assistantBefore([comp]), comp] });
-  assert.match(stripAnsi(oneLine(comp, 120)), /\$ cd \.\/\.worktrees\/fix && npm test/);
+  assert.match(rowText(comp, 120), /\$ cd \.\/\.worktrees\/fix && npm test/);
 });
 
 test("a leading cd through a symlink still prints relative to the resolved cwd (§9.4, §9.5)", () => {
@@ -211,8 +213,7 @@ test("a leading cd through a symlink still prints relative to the resolved cwd (
     mkdirSync(join(cwd, "packages/pricing"), { recursive: true });
     const command = `cd ${alias}/packages/pricing && npx vitest run`;
     const missing = bash(command, "ok", { cwd });
-    setTracelineChat({ children: [assistantBefore([missing]), missing] });
-    assert.ok(stripAnsi(oneLine(missing, 240)).includes(command));
+    assert.ok(rowText(missing, 240).includes(command));
     symlinkSync(cwd, alias);
     for (const [target, shown] of [
       [`${alias}/packages/pricing`, "./packages/pricing"],
@@ -221,8 +222,7 @@ test("a leading cd through a symlink still prints relative to the resolved cwd (
       [`${alias}/gone/later`, "./gone/later"],
     ]) {
       const row = bash(`cd ${target} && ls`, "ok", { cwd });
-      setTracelineChat({ children: [assistantBefore([row]), row] });
-      assert.equal(stripAnsi(oneLine(row, 240)), `  ▏ › $ cd ${shown} && ls`);
+      assert.equal(rowText(row, 240), `  ▏ › $ cd ${shown} && ls`);
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -234,9 +234,9 @@ test("a cd below the previous row's cd folds the shared part into ⋯ (§9.4)", 
   const parent = bash(`cd ${cwd}/.worktrees/review-1068 && git status`, "ok", { cwd });
   const child = bash(`cd ${cwd}/.worktrees/review-1068/slack-bridge && pnpm lint`, "ok", { cwd });
   const back = bash(`cd ${cwd}/.worktrees/review-1068 && git diff`, "ok", { cwd });
-  setTracelineChat({ children: [assistantBefore([parent, child, back]), parent, child, back] });
-  assert.match(stripAnsi(oneLine(child, 120)), /\$ cd ⋯\/slack-bridge && pnpm lint/);
-  assert.match(stripAnsi(oneLine(back, 120)), /\$ cd \.\/\.worktrees\/review-1068 && git diff/, "a parent dir is not folded");
+  const [, childRow, backRow] = rowLines([parent, child, back], 120);
+  assert.match(childRow![0]!, /\$ cd ⋯\/slack-bridge && pnpm lint/);
+  assert.match(backRow![0]!, /\$ cd \.\/\.worktrees\/review-1068 && git diff/, "a parent dir is not folded");
 });
 
 const VITEST_PASS = " Test Files  89 passed (89)\n      Tests  1731 passed (1731)\n   Duration  21.4s\n";
@@ -275,25 +275,25 @@ test("type, lint and format checks report counts; silence is not a pass (§9.10.
 test("check facts lead the row, keep the size cell, and a failed check under exit 0 warns (§9.2, §9.10.1)", () => {
   const output = `${"x".repeat(400)}\n${VITEST_PASS}`;
   const pass = bash(`cd ${homedir()}/repo && pnpm test 2>&1 | tail -30`, output);
-  const line = stripAnsi(oneLine(pass, 120));
+  const line = rowText(pass, 120);
   assert.match(line, /› passed 1731 tests \$ cd ~\/repo && pnpm test/, line);
   assert.match(line, /0\.5k ch$/, "a check row keeps its size cell");
 
   const fail = bash("pnpm test | tail -5", VITEST_FAIL);
-  const failLine = oneLine(fail, 120);
+  const failLine = savedTraceRows([fail], 120, { theme: CODED_THEME })[0]![0]!;
   assert.match(stripAnsi(failLine), /› failed 2 of 1731 tests \$ pnpm test/);
-  assert.match(failLine, /\x1b\[33m›/, "exit 0 with a failed check wears a warning bullet");
+  assert.ok(failLine.includes(`${codedInk("warning")}›`), "exit 0 with a failed check wears a warning bullet");
 
   const lint = bash("pnpm lint && pnpm test", `Found 0 warnings and 0 errors.\n${VITEST_PASS}`);
-  assert.match(stripAnsi(oneLine(lint, 120)), /› passed lint, 1731 tests \$/);
+  assert.match(rowText(lint, 120), /› passed lint, 1731 tests \$/);
 });
 
 test("a headline over its cap drops other facts before a failed check (§9.10.1)", () => {
   const output = "bad.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.\n" +
     "Checking formatting...\n[warn] package.json\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.\n";
   const row = bash("cd pkg && (tsc --noEmit -p . 2>&1 | tail -15) ; npx prettier --check math.test.mjs package.json 2>&1 | tail -3", output);
-  const narrow = stripAnsi(oneLine(row, 100));
+  const narrow = rowText(row, 100);
   assert.match(narrow, /› found type errors \+1 \$/, narrow);
   assert.doesNotMatch(narrow, /unformatted/, "the warning gives way to the failure");
-  assert.match(stripAnsi(oneLine(row, 200)), /› found type errors · found 1 unformatted file \$/, "both fit when there is room");
+  assert.match(rowText(row, 200), /› found type errors · found 1 unformatted file \$/, "both fit when there is room");
 });

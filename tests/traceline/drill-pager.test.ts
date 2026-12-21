@@ -14,8 +14,9 @@ import { argumentLines, codeContextFor, imageFactLine, textBlockLines } from "..
 import { internals } from "../../extensions/pi-traceline/index.ts";
 import type { DrillHost, DrillState } from "../../extensions/pi-traceline/drill.ts";
 import type { ToolRowLike } from "../../extensions/_lib/chat.ts";
+import { PLAIN_THEME, savedTraceRows } from "./runtime-fixtures.ts";
 
-const { setTracelineChat, toolFactSuffix } = internals;
+const { setTracelineChat } = internals;
 
 // A syntactically valid PNG header claiming the given dimensions; pi-tui reads only the
 // header for dimensions and embeds the payload opaquely, so the body can be padding.
@@ -244,9 +245,8 @@ test("on Pi 1.x kitty draws a non-PNG block through pi-tui's own transcoder", ()
 // --- the trace row's image what-fact (§9.7) ---------------------------------------------
 
 test("an image-bearing read wears `png W×H` in the size cell's berth, dim", () => {
-  const row = imageRow();
-  setTracelineChat({ children: [row] });
-  assert.equal(stripAnsi(toolFactSuffix(row)), "png 100×4000");
+  const rowText = (row: ToolRowLike) => stripAnsi(savedTraceRows([row], 80, { theme: PLAIN_THEME })[0]![0]!);
+  assert.match(rowText(imageRow()), /› read \/tmp\/shot\.png {2,}png 100×4000$/);
   const multi = imageRow({
     result: {
       content: [
@@ -256,8 +256,7 @@ test("an image-bearing read wears `png W×H` in the size cell's berth, dim", () 
       isError: false,
     },
   });
-  setTracelineChat({ children: [multi] });
-  assert.equal(stripAnsi(toolFactSuffix(multi)), "2 images");
+  assert.match(rowText(multi), /› read \/tmp\/shot\.png {2,}2 images$/);
 });
 
 test("the pager draws session text with no escape but colour and links (§9)", () => {

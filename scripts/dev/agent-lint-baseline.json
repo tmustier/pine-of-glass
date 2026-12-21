@@ -58,12 +58,6 @@
       },
       "tests/contract/pi-chatline-compat.test.ts": {
         "assert.equal((assistant as unknown as { hideThinkingBlock: boolean }).hideThinkingBlock, hidden);": 1
-      },
-      "tests/traceline/compact-reads.test.ts": {
-        "const CODES: Record<string, number> = { dim: 245, text: 255, success: 41, warning: 220, accent: 214 };": 1
-      },
-      "tests/traceline/one-line.test.ts": {
-        "const THEME_CODES: Record<string, number> = { dim: 245, muted: 246, text: 255, success: 41, warning: 220, error: 196, accent: 214 };": 1
       }
     },
     "anti-slop(no-object-parameters)": {
@@ -170,12 +164,12 @@
     "defaultTsMax": 350,
     "files": {
       "extensions/pi-cachemire/index.ts": 513,
-      "extensions/pi-traceline/index.ts": 382,
-      "extensions/pi-traceline/rows.ts": 873,
-      "tests/traceline/one-line.test.ts": 723
+      "extensions/pi-traceline/index.ts": 375,
+      "extensions/pi-traceline/rows.ts": 872,
+      "tests/traceline/one-line.test.ts": 693
     }
   },
   "internalsBudgets": {
-    "extensions/pi-traceline/index.ts": 17
+    "extensions/pi-traceline/index.ts": 13
   }
 }

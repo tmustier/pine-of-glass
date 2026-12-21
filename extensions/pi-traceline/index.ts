@@ -10,15 +10,13 @@ import {
   type AssistantRowPrototypeLike,
   type ContainerLike,
   type NoticeRowLike,
-  type ToolRowDataLike,
   type ToolRowLike,
 } from "../_lib/chat.ts";
 import { configPaths, readJsonConfig } from "../_lib/config.ts";
 import {
   ink,
 } from "../_lib/style.ts";
-import { statusTone, toolStatus, verbTone } from "./row-status.ts";
-import { fitBashLines } from "./bash-lines.ts";
+import { statusTone } from "./row-status.ts";
 import {
   drillDecorateNativeRow,
   drillRenderKey,
@@ -113,7 +111,7 @@ const live = createTraceRows({
 });
 const {
   charSuffix, composedFacts, fitTraceLine, foldedReadLines, foldedRepetitionLine, leadingBlank, ledgerView,
-  railPrefix, readRun, renderTraceRow, repetitionRun, rowLines, toolFactSuffix,
+  railPrefix, readRun, renderTraceRow, repetitionRun, rowLines,
 } = live;
 
 function adoptNoticeRow(child: unknown): boolean {
@@ -217,11 +215,6 @@ function tryPatch(): boolean {
 // Legacy test/dev access, not a public API. Entries only shrink (docs/testing.md).
 export const internals = {
   // Legacy row-grammar fixtures.
-  inkBashBody: (body: string, comp?: ToolRowDataLike) =>
-    fitBashLines(currentTheme(), verbTone(comp), body, Number.POSITIVE_INFINITY).first,
-  toolFactSuffix,
-  configureSizeThresholds: live.configure,
-  toolStatus,
   oneLine: (comp: ToolRowLike, width: number) => rowLines(comp, width)[0]!,
   renderTraceRow,
   patchToolRowPrototype,

@@ -3,11 +3,11 @@
 import { captureWriteCallSnapshot } from "../../extensions/pi-traceline/write-diff.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import type { Theme } from "@earendil-works/pi-coding-agent";
 
 import type { JsonObject } from "../../extensions/_lib/boundary.ts";
-import type { ToolRowLike } from "../../extensions/_lib/chat.ts";
-
-
+import type { ToolCallRendererLike, ToolRowLike } from "../../extensions/_lib/chat.ts";
+import { renderTraceRows, type TraceCall } from "../../extensions/pi-traceline/render.ts";
 
 type AssistantContentBlock = { type: string; [key: string]: unknown };
 
@@ -35,6 +35,68 @@ export function assistantBefore(
     ...(hideThinkingBlock ? { hiddenThinkingLabel: "Thinking..." } : {}),
     lastMessage: { content: [...content, ...rows.map(toolCallFor)] },
   };
+}
+
+const unstyled = (text: string) => text;
+// SAFETY: a stand-in for Pi's theme with no ink at all, for tests that read rows as text.
+export const PLAIN_THEME = {
+  fg: (_color: string, text: string) => text,
+  bg: (_color: string, text: string) => text,
+  bold: unstyled,
+  italic: unstyled,
+  underline: unstyled,
+  inverse: unstyled,
+  strikethrough: unstyled,
+} as unknown as Theme;
+
+// A stand-in theme whose palette is distinguishable from every raw-ANSI fallback: a
+// 256-colour code per role (real escape sequences, so width math stays honest).
+export const THEME_CODES = { dim: 245, muted: 246, text: 255, success: 41, warning: 220, error: 196, accent: 214 };
+const THEME_CODE_OF = new Map<string, number>(Object.entries(THEME_CODES));
+// SAFETY: the stand-in carries the members trace rows ink with.
+export const CODED_THEME = {
+  ...PLAIN_THEME,
+  fg: (color: string, text: string) => `\x1b[38;5;${THEME_CODE_OF.get(color) ?? 250}m${text}\x1b[39m`,
+} as unknown as Theme;
+/** The escape CODED_THEME opens ROLE's ink with. */
+export const codedInk = (role: keyof typeof THEME_CODES) => `\x1b[38;5;${THEME_CODES[role]}m`;
+
+const UNRELATED_CWD = "/nonexistent/traceline-cwd";
+
+// Fixture rows drawn as one block through the public renderer (render.ts), each with the
+// call line its fixture's native component draws; a row without one gets traceline's
+// fallback rather than Pi's built-in renderer. Paths print relative to options.cwd, else
+// the first row's cwd, else a directory none of them sit under.
+export function savedTraceRows(rows: readonly ToolRowLike[], width: number, options: { theme: Theme; cwd?: string }): string[][] {
+  const native = new Map<string, ToolCallRendererLike>();
+  const calls: TraceCall[] = rows.map((row) => {
+    const { id, name, arguments: args } = toolCallFor(row);
+    if (row.callRendererComponent) native.set(id, row.callRendererComponent);
+    const result = row.result && {
+      content: row.result.content,
+      details: row.result.details,
+      isError: row.result.isError === true,
+      nestedCalls: row.result.nestedCalls,
+    };
+    return { id, name, args, ...(result ? { result } : {}) };
+  });
+  const drawn = new Set(rows.filter((row) => row.callRendererComponent).map((row) => String(row.toolName)));
+  const cwd = options.cwd ?? rows.map((row) => row.cwd).find((dir) => typeof dir === "string") ?? UNRELATED_CWD;
+  return renderTraceRows(calls, width, {
+    theme: options.theme,
+    cwd,
+    renderers: (toolName) => drawn.has(toolName)
+      ? {
+        renderCall: (_args, _theme, context) => ({
+          render: (columns: number) => {
+            const lines = native.get(context.toolCallId)?.render?.(columns);
+            return Array.isArray(lines) ? lines.map(String) : [];
+          },
+          invalidate: () => {},
+        }),
+      }
+      : {},
+  });
 }
 
 export function nativeBashLines(command: string, timeout?: number): string[] {
