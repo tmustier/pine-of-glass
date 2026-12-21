@@ -170,7 +170,7 @@
     "defaultTsMax": 350,
     "files": {
       "extensions/pi-cachemire/index.ts": 513,
-      "extensions/pi-traceline/index.ts": 1186,
+      "extensions/pi-traceline/index.ts": 1176,
       "tests/traceline/one-line.test.ts": 723
     }
   },

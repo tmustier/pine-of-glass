@@ -39,7 +39,8 @@ import {
   loneCdTarget,
   relativizeContextCd,
 } from "./bash-preamble.ts";
-import { checkFacts, checkFailed } from "./checks.ts";
+import { checkFacts } from "./checks.ts";
+import { statusTone, toolLabel, toolStatus, verbTone } from "./row-status.ts";
 import { failureCell as inkFailureFact, failureFact } from "./failure.ts";
 import { fitHeadline, mergeHeadlineFacts, type RecordCellData } from "./headline.ts";
 import { fitBashLines, type BashLines } from "./bash-lines.ts";
@@ -115,6 +116,10 @@ const TOOL_PREFIX_VISIBLE_WIDTH = TOOL_INDENT.length + 2 + 1 + TOOL_AFTER_BULLET
 // gutter, so the suffix column never touches the terminal edge.
 const TOOL_RIGHT_MARGIN = 2;
 const TOOL_ROW_PATCH_VERSION = 31;
+// Whether a long bash row wraps at command boundaries (§9.8); off for a one-line render.ts caller.
+let wrapCommands = true;
+// Set while render.ts draws rows outside the transcript, where ledgers stay folded (§9.14).
+let detached = false;
 const ASSISTANT_ROW_PATCH_VERSION = 8;
 
 // --- theme-derived ink (design language §3) --------------------------------------------
@@ -163,34 +168,6 @@ function thinkingHidden(): boolean {
 }
 
 // --- one-line rendering ---------------------------------------------------------------
-
-// Raw tool name exactly as pi reports it (read, edit, bash, mcp/tool names, etc.).
-function toolLabel(name: unknown): string {
-  return typeof name === "string" && name.length > 0 ? name : "tool";
-}
-
-type ToolStatus = "success" | "running" | "error";
-
-function toolStatus(comp: ToolRowDataLike | undefined): ToolStatus {
-  if (comp?.result?.isError) return "error";
-  if (comp?.result && comp.isPartial !== true) return "success";
-  return "running";
-}
-
-// A row that exited 0 while its output reports a failed check (§9.2, §9.10.1) wears a
-// warning bullet: `npm test | tail -5` returns tail's status, not the tests'.
-function statusTone(comp: ToolRowDataLike | undefined): Tone {
-  const status = toolStatus(comp);
-  if (status === "error") return "error";
-  if (status === "success") return comp && checkFailed(comp) ? "warning" : "success";
-  return "running";
-}
-
-// Discriminators (verbs, basenames and bash heads) share neutral bold ink (§2/§9.2).
-// Status lives in the bullet; only a failed call tints its discriminators.
-function verbTone(comp: ToolRowDataLike | undefined): Tone {
-  return toolStatus(comp) === "error" ? "error" : "text";
-}
 
 function verbInk(comp: ToolRowDataLike | undefined, verb: string): string {
   return ink(currentTheme(), verbTone(comp), `${BOLD}${verb}${BOLD_OFF}`);
@@ -637,6 +614,7 @@ function fitTraceRow(comp: ToolRowDataLike | undefined, tone: Tone, body: string
 function ledgerView(comp: ToolRowDataLike): LedgerView | undefined {
   const composed = composedFacts(comp);
   if (!composed || composed.calls.length === 0) return undefined;
+  if (detached) return "folded";
   const shown = ledgerOverride(comp) ?? (ledgerPolicy.reveal && ledgerEntries(composed, sizeThresholds.warning).length <= ledgerPolicy.maxLines);
   return shown ? "revealed" : "folded";
 }
@@ -653,7 +631,7 @@ function rowLines(comp: ToolRowLike, width: number): string[] {
   const ledger = ledgerView(comp);
   const bodyBudget = suffixBodyWidth(suffix, available, reserve);
   const bash = toolLabel(comp.toolName) === "bash" && !composedFacts(comp);
-  const plan = bash ? bashInvocationPlan(comp, available, bodyBudget, true) : undefined;
+  const plan = bash ? bashInvocationPlan(comp, available, bodyBudget, wrapCommands) : undefined;
   const body = plan ? plan.first : invocationInk(comp, available, bodyBudget);
   const disclosure = ledger === "revealed" ? "▾" : ledger === "folded" ? "▸" : undefined;
   const line = fitTraceRow(comp, statusTone(comp), body, suffix, reserve, width, disclosure);
@@ -1016,6 +994,18 @@ function tryPatch(): boolean {
   }
   return containerWasPatched || noticeWasPatched || (!toolWasPatched && currentPatchInstalled()) ||
     (!assistantWasPatched && assistantPatchInstalled());
+}
+
+// The rows render.ts (the public renderer) draws outside Pi's transcript, one entry per
+// visible row: the live chat, theme and wrap setting are set aside for the call.
+export function renderDetachedRows(rows: readonly ToolRowLike[], width: number, theme: Theme, wrap: boolean): string[][] {
+  const saved = [g.__tracelineChat, g.__tracelineGetTheme, wrapCommands, detached] as const;
+  [g.__tracelineChat, g.__tracelineGetTheme, wrapCommands, detached] = [{ children: [...rows] }, () => theme, wrap, true];
+  try {
+    return renderCache.withoutCache(() => rows.map((row) => renderTraceRow(row, width).filter((line) => line !== "")));
+  } finally {
+    [g.__tracelineChat, g.__tracelineGetTheme, wrapCommands, detached] = saved;
+  }
 }
 
 // Legacy test/dev access, not a public API. Entries only shrink (docs/testing.md).

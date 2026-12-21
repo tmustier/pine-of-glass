@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.0 (2026-12-21)
+
+- Traceline has a public renderer, `extensions/pi-traceline/render.ts`:
+  `renderTraceRows(calls, width, { theme, cwd, wrap, renderers })` draws saved tool calls
+  as trace rows outside Pi's transcript, with the transcript's folds and facts, and leaves
+  the live transcript as it was. `wrap: false` keeps every row to one line. Vibes uses it
+  for the parked-session card.
+
 ## 0.20.1 (2026-12-21)
 
 - Releases publish from GitHub Actions through npm trusted publishing, with provenance
