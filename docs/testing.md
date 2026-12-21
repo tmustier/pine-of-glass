@@ -111,6 +111,7 @@ editor restoration and keyboard routing.
 | `convertToLlm` preserves message roles, thinking blocks and tool calls | contextimate `scanSession` |
 | A real Pi-built system prompt (constructed via Pi's own prompt assembly against a fixture project dir with an AGENTS.md and one skill) matches `PROJECT_INSTRUCTIONS_RE`, `AVAILABLE_SKILLS_RE`, `SKILL_RE`, and `getPromptRemainder` strips both blocks | contextimate section parsing; it silently renders wrong buckets if the prompt format drifts |
 | `ToolExecutionComponent` (or successor) instances satisfy `isToolRow`: `render`, `setExpanded`, `toolName` in instance; prototype is patchable | traceline prototype patch |
+| Pi exports `ToolExecutionComponent`, `AssistantMessageComponent` and `CustomMessageComponent`, and rows it adds after `session_start` render as trace rows on their first render | traceline patching Pi's row classes at session start (§9.12) |
 | Pi's call renderers (built-in bash, read and write, and a padded `Box`/`Text` shell) wrap greedily and pad to width, so bounded renders that agree once trailing padding is removed match the 10,000-column render; lines too wide for every pair, and args with long space runs, take the wide render | traceline call capture |
 | A successful silent built-in bash call returns exactly `(no output)` | traceline's terminal `gh pr merge` evidence rule |
 | Native thinking toggles preserve assistant and family-line identities; native rebuilds trigger anchored-line restoration and retire missing anchors | shared chat-line persistence |
