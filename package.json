@@ -100,6 +100,7 @@
     "@oxlint/plugins": "1.82.0",
     "@types/node": "26.6.3",
     "oxc-parser": "0.149.0",
-    "oxlint": "1.82.0"
+    "oxlint": "1.82.0",
+    "typescript": "7.1.2"
   }
 }
