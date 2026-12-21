@@ -71,5 +71,8 @@ Bump `package.json` version + `CHANGELOG.md`. Review `UPDATE_NOTES.md` for short
 Pi startup notes, adding only meaningful changes that affect every extension.
 Skip extension-specific changes and releases that do not need a notice; Pi cannot
 filter package notes by the extensions a user loads. Keep the detailed changelog.
-Commit, tag `vX.Y.Z`, push with tags,
-`npm publish`, then GitHub release notes (`gh release create`).
+Merge that to `main`, then tag the merged commit `vX.Y.Z` and push the tag.
+[`publish.yml`](./.github/workflows/publish.yml) checks that the tag matches
+`package.json`, is on `main` and is unpublished, runs `npm run check`, then publishes
+through npm trusted publishing (no token; npm refuses tokens for this package). After
+the run succeeds and npm lists the version, add GitHub release notes (`gh release create`).

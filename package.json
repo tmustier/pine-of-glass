@@ -1,8 +1,12 @@
 {
   "name": "pine-of-glass",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "description": "Observability extensions for the Pi coding agent",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tmustier/pine-of-glass.git"
+  },
   "type": "module",
   "keywords": [
     "pi-package",
@@ -96,6 +100,7 @@
     "@oxlint/plugins": "1.82.0",
     "@types/node": "26.6.3",
     "oxc-parser": "0.149.0",
-    "oxlint": "1.82.0"
+    "oxlint": "1.82.0",
+    "typescript": "7.1.2"
   }
 }
