@@ -9,17 +9,42 @@ import {
   retentionForModel,
   retentionForRequest,
 } from "../../extensions/pi-cachemire/retention.ts";
+import { parsePromptCache } from "../../extensions/pi-cachemire/prompt-cache.ts";
 
 const CACHE_WRITE = { cacheRead: 0, cacheWrite: 1_024 };
 const CACHE_READ = { cacheRead: 1_024, cacheWrite: 0 };
 
+test("Claude Code retention follows the model's declared prompt cache lifetime", () => {
+  const claudeCode = (context: { env: Record<string, string>; promptCache?: unknown }) =>
+    retentionForModel("claude-code", "claude-opus-5-5", "claude-code-stream-json",
+      { env: context.env, promptCache: parsePromptCache(context.promptCache) })?.window;
+  const contract = (ttlMs: number) => ({ kind: "contract", ttlMs, source: "inferred", graceMs: 10_000 });
+
+  // Upstream declares nothing; its requests carry 1-hour breakpoints.
+  assert.deepEqual(claudeCode({ env: {} }), contract(TTL_LONG_MS));
+  // The fork declares 1 hour for both tiers.
+  const fork = { short: 3600, long: 3600 };
+  assert.deepEqual(claudeCode({ env: {}, promptCache: fork }), contract(TTL_LONG_MS));
+  // A models.json override can declare 5 minutes for the short tier only.
+  const shortened = { short: 300, long: 3600 };
+  assert.deepEqual(claudeCode({ env: {}, promptCache: shortened }), contract(TTL_SHORT_MS));
+  assert.deepEqual(claudeCode({ env: { PI_CACHE_RETENTION: "long" }, promptCache: shortened }), contract(TTL_LONG_MS));
+  // A tier left undeclared keeps the route default.
+  assert.deepEqual(claudeCode({ env: {}, promptCache: { long: 300 } }), contract(TTL_LONG_MS));
+  // Anthropic offers no other lifetime, so anything else stays unknown.
+  assert.equal(claudeCode({ env: {}, promptCache: { short: 1800 } }), undefined);
+  assert.equal(claudeCode({ env: {}, promptCache: { short: "1h" } }), undefined);
+  // The declaration only speaks for the Claude Code route.
+  assert.equal(retentionForModel("claude-code", "claude-opus-5-5", "anthropic-messages", { promptCache: parsePromptCache(fork) }), undefined);
+});
+
 test("model retention is limited to documented provider, API and model routes", () => {
   assert.deepEqual(
-    retentionForModel("anthropic", "claude-sonnet-4-6", "anthropic-messages", {})?.window,
+    retentionForModel("anthropic", "claude-sonnet-4-6", "anthropic-messages", { env: {} })?.window,
     { kind: "contract", ttlMs: TTL_SHORT_MS, source: "inferred", graceMs: 10_000 },
   );
   assert.deepEqual(
-    retentionForModel("anthropic", "claude-sonnet-4-6", "anthropic-messages", { PI_CACHE_RETENTION: "long" })?.window,
+    retentionForModel("anthropic", "claude-sonnet-4-6", "anthropic-messages", { env: { PI_CACHE_RETENTION: "long" } })?.window,
     { kind: "contract", ttlMs: TTL_LONG_MS, source: "inferred", graceMs: 10_000 },
   );
   assert.equal(

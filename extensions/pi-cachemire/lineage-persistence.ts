@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { PromptCacheLookup } from "./prompt-cache.ts";
 import { confirmedWindow, retentionForModel } from "./retention.ts";
 import { hasBilledUsage } from "../_lib/usage.ts";
 import type { CacheLineageSnapshot } from "./types.ts";
@@ -28,7 +29,10 @@ export function requestLeafFor(
 function snapshotsFromEntries(
   entries: readonly SessionEntry[],
   previousByResponse = new Map<string, CacheLineageSnapshot>(),
+  promptCacheFor?: PromptCacheLookup,
 ): CacheLineageSnapshot[] {
+  const retention = (provider: string, model: string, api: string | undefined) =>
+    retentionForModel(provider, model, api, { promptCache: promptCacheFor?.(provider, model) });
   const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
   const entryTimes = new Map(entries.map((entry) => [entry.id, sessionEntryAt(entry)]));
   const assistantChildren = new Map<string, string>();
@@ -55,7 +59,7 @@ function snapshotsFromEntries(
       model,
       api,
       fingerprint: previous?.fingerprint,
-      window: previous?.window ?? confirmedWindow(retentionForModel(provider, model, api), usage) ?? { kind: "unknown" },
+      window: previous?.window ?? confirmedWindow(retention(provider, model, api), usage) ?? { kind: "unknown" },
     });
   }
 
@@ -81,7 +85,7 @@ function snapshotsFromEntries(
       fingerprint: previous?.fingerprint ?? (sameModel ? source.fingerprint : undefined),
       window: previous?.window ?? (sameModel
         ? source.window
-        : confirmedWindow(retentionForModel(entry.provider, entry.model, api), entry.usage) ?? { kind: "unknown" }),
+        : confirmedWindow(retention(entry.provider, entry.model, api), entry.usage) ?? { kind: "unknown" }),
     });
   }
   return snapshots;
@@ -90,12 +94,13 @@ function snapshotsFromEntries(
 export function restoreLineageSnapshots(
   entries: readonly SessionEntry[],
   previousSnapshots?: CacheLineageSnapshot[],
+  promptCacheFor?: PromptCacheLookup,
 ): CacheLineageSnapshot[] {
   const previousByResponse = new Map<string, CacheLineageSnapshot>();
   for (const snapshot of previousSnapshots ?? []) {
     if (snapshot.responseEntryId) previousByResponse.set(snapshot.responseEntryId, snapshot);
   }
-  return snapshotsFromEntries(entries, previousByResponse);
+  return snapshotsFromEntries(entries, previousByResponse, promptCacheFor);
 }
 
 function responseLinkKey(snapshot: CacheLineageSnapshot): string {
