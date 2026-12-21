@@ -86,6 +86,18 @@ test("Claude profiles follow the model through supported routes", () => {
   assert.equal(radius.toolDenominator, 4);
 });
 
+test("Claude Code subscriptions estimate like direct Anthropic", () => {
+  const direct = resolveHeuristic(model("anthropic", "claude-opus-5-5", "anthropic-messages"), {});
+  const claudeCode = resolveHeuristic(model("claude-code", "claude-opus-5-5", "claude-code-stream-json"), {});
+  assert.deepEqual(claudeCode, direct);
+  assert.equal(claudeCode.toolNumerator, "anthropic");
+
+  // Claude Code's `default` alias names no model; it is still Claude on Anthropic's wire.
+  const alias = resolveHeuristic(model("claude-code", "default", "claude-code-stream-json"), {});
+  assert.equal(alias.label, "Anthropic heuristic");
+  assert.equal(alias.toolNumerator, "anthropic");
+});
+
 test("measured tokenizer families match their published model IDs", () => {
   for (const [label, textDenominator, sessionDenominator, ids] of tokenizerFamilies) {
     for (const id of ids) {

@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  Theme,
-  SessionEntry,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, SessionEntry, Theme } from "@earendil-works/pi-coding-agent";
 import type { ThemedText, TextContent } from "../_lib/themed-text.ts";
 import { captureTui } from "../_lib/capture.ts";
 import { appendAnchoredLine, type ChatLineHost } from "../_lib/chatline.ts";
@@ -35,7 +30,7 @@ import {
   restoreLineageSnapshots,
 } from "./lineage.ts";
 import { renderBreakingLine, renderHeldLine, renderLedger, renderMissLine, renderRunSummary } from "./render.ts";
-import { confirmedWindow, retentionForModel, retentionForRequest, type RetentionMatch } from "./retention.ts";
+import { confirmedWindow, promptCacheLookup, retentionForModel, retentionForRequest, type RetentionMatch } from "./retention.ts";
 import {
   recordBilledThinking,
   restoreBilledThinking,
@@ -134,7 +129,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
 
   /** Pi saves warm refreshes without telling extensions, so every update reads them first. */
   const updateWidget = (s: CachemireState, ctx: ExtensionContext, now = Date.now()) => {
-    syncWarmEntries(s, ctx.sessionManager);
+    syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx));
     const { baseline } = s;
     const inFlight = s.requests.inFlight;
     const d = drift(s, ctx);
@@ -219,7 +214,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
     const leafId = ctx.sessionManager.getLeafId();
     s.records = restoreBranchRecords(ctx.sessionManager.getBranch());
     s.seenWarmEntryIds = new Set(entries.filter(isWarmUsageEntry).map((entry) => entry.id));
-    s.lineages = restoreLineageSnapshots(entries, event.reason === "reload" ? s.lineages : undefined);
+    s.lineages = restoreLineageSnapshots(entries, event.reason === "reload" ? s.lineages : undefined, promptCacheLookup(ctx));
     const snapshot = findBranchBaseline(entries, leafId, s.lineages);
     s.baseline = {
       ...baselineForLineage({ baseline: snapshot, refresh: snapshot, compatible: [] }),
@@ -261,7 +256,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
   pi.on("context", async (_event, ctx) => {
     const s = states.get(ctx);
     if (!s) return;
-    syncWarmEntries(s, ctx.sessionManager);
+    syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx));
     s.requests.arm();
   });
 
@@ -404,7 +399,8 @@ export default function piCachemire(pi: ExtensionAPI): void {
     const d = drift(s, ctx);
     const requestAt = pending?.requestAt ?? message.timestamp; // Claude Code skips the request hook.
     const thinkingLevel = pi.getThinkingLevel();
-    const window = confirmedWindow(pending ? pending.retention : retentionForModel(message.provider, message.model, message.api), usage) ?? UNKNOWN_WINDOW;
+    const promptCache = promptCacheLookup(ctx)(message.provider, message.model);
+    const window = confirmedWindow(pending ? pending.retention : retentionForModel(message.provider, message.model, message.api, { promptCache }), usage) ?? UNKNOWN_WINDOW;
     // Anchor at the response start, not its end: a 4m thinking block must not show 5m left
     // on a prefix written before it started.
     const refreshedAt = ended?.respondedAt ?? requestAt;

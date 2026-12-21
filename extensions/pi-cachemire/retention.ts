@@ -1,6 +1,10 @@
 import { isJsonObject } from "../_lib/boundary.ts";
 import { formatDuration } from "../_lib/fmt.ts";
 import { TTL_LONG_MS, TTL_SHORT_MS } from "./classify.ts";
+import { claudeCodeTtlMs, type PromptCacheTiers } from "./prompt-cache.ts";
+import { OPENAI_MINIMUM_MINOR, type RetentionEvidenceSourceId } from "./retention-sources.ts";
+export { RETENTION_EVIDENCE_SOURCES } from "./retention-sources.ts";
+export { promptCacheLookup } from "./prompt-cache.ts";
 import type { CacheWindow, UsageLike } from "./types.ts";
 
 export function inferAnthropicTtlMs(
@@ -18,7 +22,6 @@ function anthropicContract(ttlMs: number, source: "observed" | "inferred"): Know
   return { kind: "contract", ttlMs, source, graceMs: ANTHROPIC_GRACE_MS };
 }
 
-const OPENAI_MINIMUM_MINOR = 6;
 const OPENAI_EXTENDED_VALUE = "24h";
 
 type KnownCacheWindow = Exclude<CacheWindow, { kind: "unknown" }>;
@@ -70,60 +73,7 @@ const BEDROCK_LONG_MODELS = new Set([
   "anthropic.claude-sonnet-4-5-20250929-v1:0",
 ]);
 
-export const RETENTION_EVIDENCE_SOURCES = {
-  "openai-docs": {
-    label: "OpenAI prompt caching",
-    url: "https://developers.openai.com/api/docs/guides/prompt-caching",
-    reviewedOn: "23 September 2026",
-    detail: `GPT-5.${OPENAI_MINIMUM_MINOR}+ and GPT-6 minimum eligibility, plus legacy extended retention`,
-  },
-  "anthropic-docs": {
-    label: "Anthropic prompt caching",
-    url: "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
-    reviewedOn: "4 August 2026",
-    detail: "ephemeral cache TTL contracts",
-  },
-  "anthropic-ttl-probe": {
-    label: "Cachemire Anthropic TTL boundary probe",
-    url: "https://github.com/tmustier/pine-of-glass/blob/main/docs/cache-anthropic-ttl-audit-2026-09-26.md",
-    reviewedOn: "26 September 2026",
-    detail: "live 5-minute and 1-hour entries serve reads until 10s past the TTL, timed from the response start",
-  },
-  "minimax-docs": {
-    label: "MiniMax Anthropic-compatible caching",
-    url: "https://platform.minimax.io/docs/api-reference/anthropic-api-compatible-cache.md",
-    reviewedOn: "5 August 2026",
-    detail: "M2.7 explicit 5-minute cache entries",
-  },
-  "bedrock-docs": {
-    label: "Amazon Bedrock prompt caching",
-    url: "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html",
-    reviewedOn: "5 August 2026",
-    detail: "Claude cache points, model support and TTLs",
-  },
-  "groq-docs": {
-    label: "Groq prompt caching",
-    url: "https://console.groq.com/docs/prompt-caching",
-    reviewedOn: "5 August 2026",
-    detail: "GPT-OSS cache support and 2-hour inactivity expiry",
-  },
-  "cerebras-docs": {
-    label: "Cerebras prompt caching",
-    url: "https://inference-docs.cerebras.ai/capabilities/prompt-caching",
-    reviewedOn: "8 September 2026",
-    detail: "all-model automatic caching, guaranteed 5-minute TTL and 1-hour maximum",
-  },
-  "pi-claude-code": { label: "pi-claude-code request rewriting", url: "https://github.com/Nexcade/pi-claude-code/blob/b2b5eb2/src/claude-cli.ts",
-    reviewedOn: "12 December 2026", detail: "Claude Code requests carry 1-hour `cache_control` breakpoints" },
-  "installed-pi": {
-    label: "Installed Pi request builders and model records",
-    url: undefined,
-    reviewedOn: "8 September 2026",
-    detail: "Pi 0.85.1 provider payloads, native normalized usage and generated model catalogue",
-  },
-} as const;
 
-type RetentionEvidenceSourceId = keyof typeof RETENTION_EVIDENCE_SOURCES;
 
 interface RetentionIdentity {
   provider?: string;
@@ -133,6 +83,7 @@ interface RetentionIdentity {
 
 interface ModelRetentionEvidence extends RetentionIdentity {
   env: Record<string, string | undefined>;
+  promptCache?: PromptCacheTiers;
 }
 
 interface RequestRetentionEvidence extends RetentionIdentity {
@@ -202,10 +153,15 @@ export const RETENTION_POLICIES: readonly RetentionPolicy[] = [
       ? anthropicContract(input.ttlMs, "observed")
       : undefined,
   },
-  { route: "Claude Code subscription (pi-claude-code)", evidence: "route only: Claude Code sends the request itself, so no payload reaches Pi",
-    behavior: `activate the 1-hour TTL after a cache read or write, plus ${formatDuration(ANTHROPIC_GRACE_MS)} grace`,
-    sourceIds: ["pi-claude-code", "anthropic-ttl-probe"], activation: "read-or-write",
-    resolveModel: (input) => onRoute(input, "claude-code", "claude-code-stream-json") ? anthropicContract(TTL_LONG_MS, "inferred") : undefined },
+  { route: "Claude Code subscription (pi-claude-code)",
+    evidence: "the model's `promptCache` lifetime for Pi's retention tier, else the route; no payload reaches Pi",
+    behavior: "after a cache read or write, activate the declared 5-minute or 1-hour TTL (1 hour when undeclared, " +
+      `unknown for any other lifetime), plus ${formatDuration(ANTHROPIC_GRACE_MS)} grace`,
+    sourceIds: ["pi-claude-code", "pi-claude-code-fork", "anthropic-ttl-probe"], activation: "read-or-write",
+    resolveModel: (input) => {
+      const ttlMs = onRoute(input, "claude-code", "claude-code-stream-json") ? claudeCodeTtlMs(input.promptCache, input.env) : undefined;
+      return ttlMs === undefined ? undefined : anthropicContract(ttlMs, "inferred");
+    } },
   {
     route: `OpenAI or OpenAI Codex, GPT-5.${OPENAI_MINIMUM_MINOR}+ or GPT-6`,
     evidence: "documented `prompt_cache_options.ttl` default",
@@ -303,9 +259,9 @@ export function retentionForModel(
   provider: string | undefined,
   model: string | undefined,
   api: string | undefined,
-  env: Record<string, string | undefined> = process.env,
+  context: Partial<Omit<ModelRetentionEvidence, keyof RetentionIdentity>> = {},
 ): RetentionMatch | undefined {
-  const input = { provider, model, api, env };
+  const input = { provider, model, api, env: context.env ?? process.env, promptCache: context.promptCache };
   for (const policy of RETENTION_POLICIES) {
     const window = policy.resolveModel?.(input);
     if (window !== undefined) return { window, activation: policy.activation };

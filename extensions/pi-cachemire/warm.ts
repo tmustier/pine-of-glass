@@ -4,6 +4,7 @@ import { UNKNOWN_WINDOW } from "./clock.ts";
 import { bookCall, type CacheBaseline } from "./ledger.ts";
 import { hydrateLineageResponseIds, restoreLineageSnapshots, sessionEntryAt } from "./lineage-persistence.ts";
 import { hasBilledUsage } from "../_lib/usage.ts";
+import type { PromptCacheLookup } from "./prompt-cache.ts";
 import type { CacheLineageSnapshot, CallRecord } from "./types.ts";
 
 type CacheWarmUsageEntry = Extract<SessionEntry, { type: "usage" }>;
@@ -19,7 +20,11 @@ export function isWarmUsageEntry(entry: SessionEntry): entry is CacheWarmUsageEn
   return entry.type === "usage" && entry.kind === "cache_warm";
 }
 
-export function syncWarmEntries(state: WarmSyncState, sessionManager: ExtensionContext["sessionManager"]): void {
+export function syncWarmEntries(
+  state: WarmSyncState,
+  sessionManager: ExtensionContext["sessionManager"],
+  promptCacheFor?: PromptCacheLookup,
+): void {
   const unseen = sessionManager.getBranch().filter(
     (entry): entry is CacheWarmUsageEntry => isWarmUsageEntry(entry) && !state.seenWarmEntryIds.has(entry.id),
   );
@@ -27,7 +32,7 @@ export function syncWarmEntries(state: WarmSyncState, sessionManager: ExtensionC
 
   const entries = sessionManager.getEntries();
   hydrateLineageResponseIds(state.lineages, entries);
-  state.lineages = restoreLineageSnapshots(entries, state.lineages);
+  state.lineages = restoreLineageSnapshots(entries, state.lineages, promptCacheFor);
 
   for (const entry of unseen) {
     state.seenWarmEntryIds.add(entry.id);

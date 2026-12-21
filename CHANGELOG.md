@@ -8,6 +8,12 @@
   entry (provider, model, parent turn, latency, reply text, stop reason, request id). The
   footer then shows only costs saved by an older Pi and requests without a usage report.
   Older Pis keep the separate `summaries … extra` accounting.
+- Contextimate and Cachemire treat `claude-code` (pi-claude-code) models as Claude on
+  Anthropic's wire: the Anthropic tool-payload estimate replaces the OpenAI fallback, and
+  Claude Code's `default` alias gets the Anthropic tokenizer heuristic.
+- Cachemire takes a `claude-code` model's cache lifetime from its Pi `promptCache` record
+  for the active retention tier, so a provider or `models.json` override that declares 5
+  minutes runs a 5-minute clock. Models that declare nothing keep the 1-hour clock.
 
 ## 0.19.1 (2026-12-12)
 

@@ -155,8 +155,20 @@ const QWEN_35: TokenizerProfile = {
   sessionDenominator: 3.5,
 };
 
+// pi-claude-code (upstream and fork) runs Claude through the Claude Code CLI, which sends
+// Anthropic Messages requests with Pi's tools in Anthropic's tool format.
+const CLAUDE_CODE_PROVIDER = "claude-code";
+const CLAUDE_CODE_API = "claude-code-stream-json";
+
 function isClaudeModel(model: ModelSummary): boolean {
-  return model.provider.toLowerCase().includes("anthropic") || model.id.toLowerCase().includes("claude");
+  const provider = model.provider.toLowerCase();
+  return provider.includes("anthropic") || provider === CLAUDE_CODE_PROVIDER || model.id.toLowerCase().includes("claude");
+}
+
+/** A billed route that replays Claude's thinking under Anthropic's rules. */
+export function isClaudeRoute(route: { provider: string; model: string; api: string }): boolean {
+  return route.api === "anthropic-messages" || route.api === CLAUDE_CODE_API
+    || route.model.toLowerCase().includes("claude");
 }
 
 export function builtInHeuristicPatchForModel(model?: ModelSummary): BuiltInHeuristic | undefined {
@@ -191,7 +203,7 @@ export function builtInHeuristicPatchForModel(model?: ModelSummary): BuiltInHeur
   const api = model.api.toLowerCase();
   let tools: ToolProfile | undefined;
   if (provider.includes("openai-codex")) tools = { toolDenominator: 5.5, toolNumerator: "openai-cookbook" };
-  else if (api === "anthropic-messages") {
+  else if (api === "anthropic-messages" || api === CLAUDE_CODE_API) {
     let denominator = 4;
     if (isClaudeModel(model)) denominator = CLAUDE_47_PLUS_MODEL.test(model.id.toLowerCase()) ? 2.6 : 3.3;
     tools = { toolDenominator: denominator, toolNumerator: "anthropic" };

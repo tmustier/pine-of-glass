@@ -2,7 +2,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ModelSummary } from "../_lib/heuristics.ts";
-import { keepsAllClaudeThinking, keepsAllOpenAIReasoning } from "../_lib/heuristics.ts";
+import { isClaudeRoute, keepsAllClaudeThinking, keepsAllOpenAIReasoning } from "../_lib/heuristics.ts";
 
 import { countTextContent, countToolCallContent } from "./message-size.ts";
 import { accountingSession } from "./request-messages.ts";
@@ -189,8 +189,7 @@ export function scanSession(sessionManager?: SessionSource): SessionScan {
       for (let index = 0; index < lastTrustedUsageIndex; index++) {
         if (llmMessages[index]!.role === "user") turnStart = index + 1;
       }
-      const anchorIsClaude = anchor.api === "anthropic-messages"
-        || anchor.model.toLowerCase().includes("claude");
+      const anchorIsClaude = isClaudeRoute(anchor);
       const anchorIsOpenAI = OPENAI_REASONING_REPLAY_APIS.has(anchor.api);
       const keepsRetainedHistory = anchorIsClaude
         ? keepsAllClaudeThinking(anchor.model)
@@ -259,8 +258,7 @@ export function scanSession(sessionManager?: SessionSource): SessionScan {
             // Thinking text is a provider-generated summary, not the full reasoning.
             // Estimate summaries only when exact retained reasoning does not already
             // cover the block; opaque signatures are never treated as token-sized text.
-            const claudeSummary = message.api === "anthropic-messages"
-              || message.model.toLowerCase().includes("claude");
+            const claudeSummary = isClaudeRoute(message);
             const plainSummary = !block.thinkingSignature;
             const crossModelSummary = anchor !== undefined && !sameModel(message, anchor);
             if (!strippedThinkingIndices.has(index) && !exactReasoningIndices.has(index)
