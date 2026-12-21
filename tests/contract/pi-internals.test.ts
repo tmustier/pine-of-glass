@@ -89,13 +89,15 @@ test("real tool rows render successful result sizes and errors", () => {
   assert(isToolRow(row), "ToolExecutionComponent no longer matches isToolRow");
   assert.equal(row.toolCallId, "tool-1");
   comp.updateResult({ content: [{ type: "text", text: "hello world ".repeat(20) }], isError: false }, false);
-  assert.equal(traceline.toolStatus(row), "success");
-  const visible = stripAnsi(traceline.oneLine(row, 80));
+  // With no theme handle the bullet wears raw ANSI status ink: green success, red error.
+  const success = traceline.oneLine(row, 80);
+  assert.ok(success.includes("\x1b[32m›"), JSON.stringify(success));
+  const visible = stripAnsi(success);
   assert.ok(visible.includes("read"), visible);
   assert.match(visible.trimEnd(), /\b0\.2k ch$/);
 
   comp.updateResult({ content: [{ type: "text", text: "boom" }], isError: true }, false);
-  assert.equal(traceline.toolStatus(row), "error");
+  assert.ok(traceline.oneLine(row, 80).includes("\x1b[31m›"), "an error result turns the bullet red");
 });
 
 test("real bash call rendering preserves multiline command tails", async () => {

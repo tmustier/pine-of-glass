@@ -1,6 +1,7 @@
 // The one-line row grammar: status, result-size suffix fitting, path emphasis, fallback
-// rendering, and tool-group spacing. Comps here are synthetic stand-ins satisfying the
-// duck type; the contract suite proves the duck type matches the real installed pi.
+// rendering, and tool-group spacing. Finished calls draw through the public renderer
+// (render.ts) with synthetic native call lines; spacing, which reads the assistant rows
+// around a call, and streaming rows stay on the live transcript's renderer.
 import { stripAnsi } from "../../extensions/_lib/ansi.ts";
 import { rightAlignSuffix, tildify } from "../../extensions/_lib/style.ts";
 import { dimUnstyledSpans } from "../../extensions/pi-traceline/sgr.ts";
@@ -12,29 +13,19 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 
 import { internals } from "../../extensions/pi-traceline/index.ts";
 import type { ToolRowLike } from "../../extensions/_lib/chat.ts";
-import { assistantBefore, completedWriteRow, nativeBashLines } from "./runtime-fixtures.ts";
+import { assistantBefore, CODED_THEME, completedWriteRow, nativeBashLines, savedTraceRows, THEME_CODES } from "./runtime-fixtures.ts";
 
-const { oneLine, renderTraceRow, toolFactSuffix, configureSizeThresholds, inkBashBody, setTracelineChat, setTracelineThemeGetter } = internals;
+const { oneLine, renderTraceRow, setTracelineChat } = internals;
 
-// Without a theme handle, all family ink falls back to basic raw ANSI (style.ts):
+// Without a theme handle, the live transcript's ink falls back to basic raw ANSI (style.ts):
 const DIM = "\x1b[90m";
 
-// A theme whose palette is distinguishable from every raw-ANSI fallback: 256-colour
-// codes per role (real escape sequences, so width math stays honest).
-const THEME_CODES: Record<string, number> = { dim: 245, muted: 246, text: 255, success: 41, warning: 220, error: 196, accent: 214 };
+// The stand-in theme's ink per role.
 const T = Object.fromEntries(Object.entries(THEME_CODES).map(([role, n]) => [role, `\x1b[38;5;${n}m`]));
-function themed(): Theme {
-  return {
-    fg: (color: string, text: string) => `\x1b[38;5;${THEME_CODES[color] ?? 250}m${text}\x1b[39m`,
-    bold: (text: string) => text,
-    bg: (_color: string, text: string) => text,
-  } as Theme;
-}
 
 type SyntheticComp = Partial<ToolRowLike>;
 
@@ -51,10 +42,25 @@ function toolComp(overrides: SyntheticComp = {}): ToolRowLike {
   };
 }
 
+// Finished calls as one block, each row's first line, in the themed stand-in's ink.
+function rowsOf(rows: readonly ToolRowLike[], width: number, cwd?: string): string[] {
+  return savedTraceRows(rows, width, { theme: CODED_THEME, cwd }).map((lines) => lines[0]!);
+}
+const rowOf = (row: ToolRowLike, width: number, cwd?: string) => rowsOf([row], width, cwd)[0]!;
+
+// A finished bash call's row, wide enough that nothing is cut: its body ink is on show.
+function bashRow(command: string, over: SyntheticComp = {}): string {
+  return rowOf(toolComp({
+    toolName: "bash",
+    args: { command },
+    result: { content: [{ type: "text", text: "ok" }], isError: false },
+    callRendererComponent: { render: () => [`$ ${command}`] },
+    ...over,
+  }), 400);
+}
+
 beforeEach(() => {
   setTracelineChat(undefined);
-  setTracelineThemeGetter(undefined);
-  configureSizeThresholds(undefined);
 });
 
 test("read ranges keep their user-facing grammar", () => {
@@ -78,17 +84,17 @@ test("suffix fitting: right-aligned, never overlapping, suffix wins when starved
 });
 
 test("one-line read row: rail + emphasized path, range kept, suffix right-aligned", () => {
-  const line = oneLine(toolComp(), 80);
+  const line = rowOf(toolComp(), 80);
   const visible = stripAnsi(line);
   assert.ok(visibleWidth(line) <= 80);
   assert.ok(visible.startsWith("  ▏ › read ~/projects/demo/file.ts:1-40"), visible);
-  assert.ok(line.startsWith(`  ${DIM}▏\x1b[0m `), "the rail must be dim block chrome, one gutter in");
+  assert.ok(line.startsWith(`  ${T.dim}▏\x1b[39m `), `the rail must be dim block chrome, one gutter in: ${JSON.stringify(line)}`);
   assert.ok(visible.endsWith("1.4k ch"), visible);
   // Emphasis dims the directory separately from the basename — which renders L0-bold
   // (§9.3), never prose-plain — while the range keeps Pi's warning treatment.
-  assert.ok(line.includes(`${DIM}~/projects/demo/\x1b[0m`), "directory must be dimmed");
+  assert.ok(line.includes(`${T.dim}~/projects/demo/\x1b[39m`), `directory must be dimmed: ${JSON.stringify(line)}`);
   assert.ok(line.includes("\x1b[1mfile.ts\x1b[22m"), "basename must be bold, not prose-plain");
-  assert.ok(line.includes("\x1b[33m:1-40\x1b[0m"), "line range must stay warning/yellow");
+  assert.ok(line.includes(`${T.warning}:1-40\x1b[39m`), `line range must stay warning: ${JSON.stringify(line)}`);
 });
 
 test("mutation diff stats ride inline on the basename for edit rows (§9.5)", () => {
@@ -108,11 +114,9 @@ test("mutation diff stats ride inline on the basename for edit rows (§9.5)", ()
 
   assert.deepEqual(diffStatsFromText("--- a/file\n+++ b/file\n+1 real add\n-2 real remove"), { added: 1, removed: 1 });
   assert.deepEqual(mutationDiffStats(comp), { added: 2, removed: 1 });
-  // The diff is no longer a right-column fact (§9.5): the suffix is empty and the
+  // The diff is no longer a right-column fact (§9.5): there is no suffix, and the
   // magnitude rides the basename it changed instead.
-  assert.equal(stripAnsi(toolFactSuffix(comp)), "");
-
-  const visible = stripAnsi(oneLine(comp, 90));
+  const visible = stripAnsi(rowOf(comp, 90));
   assert.ok(visible.includes("edit ~/projects/demo/file.ts +2 -1"), visible);
   assert.ok(visible.endsWith("+2 -1"), visible);
 });
@@ -136,6 +140,7 @@ test("mutations carry +/- inline and drop out of the fact columns (§9.5/§9.7)"
       callRendererComponent: { render: () => ["read ~/projects/demo/src/d.ts"] },
       result: { content: [{ type: "text", text: "y".repeat(14200) }], isError: false },
     });
+    // A write's +N -M comes from the live pre-write snapshot, so this block renders live.
     setTracelineChat({ children: [both, minusOnly, plusOnly, read] });
     const [a, b, c, d] = [both, minusOnly, plusOnly, read].map((row) => stripAnsi(oneLine(row, 80)));
     // The diff rides the basename (§9.5): adjacent to the file it changed,
@@ -183,9 +188,8 @@ test("write rows use a pre-execution snapshot for +N -M stats", () => {
     assert.deepEqual(diffStatsFromContents("one\ntwo\n", "one\ntwo\nthree\n"), { added: 1, removed: 0 });
     const comp = completedWriteRow(dir, path, content);
     assert.deepEqual(writeDiffStats(comp), { added: 2, removed: 1 });
-    // The diff rides the basename (§9.5); the suffix stays empty.
-    assert.equal(stripAnsi(toolFactSuffix(comp)), "");
-
+    // The diff rides the basename (§9.5); there is no suffix. The snapshot is the live
+    // session's, taken as the call starts, so the row renders live.
     const visible = stripAnsi(oneLine(comp, 100));
     assert.ok(visible.includes("write"), visible);
     assert.ok(visible.endsWith("+2 -1"), visible);
@@ -202,8 +206,7 @@ test("new write rows count all written lines as additions", () => {
     const comp = completedWriteRow(dir, path, "alpha\nbeta\n");
     assert.deepEqual(writeDiffStats(comp), { added: 2, removed: 0 });
     // Zero sides drop (§9.7): a new-file write never wears a `-0`. The `+2` rides
-    // inline on the basename now (§9.5), so the suffix stays empty.
-    assert.equal(stripAnsi(toolFactSuffix(comp)), "");
+    // inline on the basename now (§9.5), so there is no suffix.
     const visible = stripAnsi(oneLine(comp, 100));
     assert.ok(visible.endsWith("+2"), visible);
     assert.ok(!visible.includes(" ch"), visible);
@@ -213,31 +216,26 @@ test("new write rows count all written lines as additions", () => {
 });
 
 test("result-size suffix severity: dim while healthy, warning ≥10k ch, error ≥50k ch", () => {
-  const suffix = (chars: number | undefined) => toolFactSuffix(toolComp({
+  const row = (chars: number | undefined) => rowOf(toolComp({
     result: chars === undefined ? undefined : { content: [{ type: "text", text: "x".repeat(chars) }], isError: false },
-  }));
-  assert.ok(suffix(1_437).startsWith(DIM), "healthy sizes stay dim");
-  assert.ok(suffix(10_000).startsWith("\x1b[33m"), "≥10k ch must tint warning");
-  assert.ok(suffix(50_000).startsWith("\x1b[31m"), "≥50k ch must tint error");
-  assert.equal(suffix(undefined), "");
-  assert.equal(stripAnsi(suffix(50_000)), "50.0k ch");
+  }), 80);
+  const bare = "  ▏ › read ~/projects/demo/file.ts:1-40";
+  assert.ok(row(1_437).includes(`${T.dim}1.4k ch`), "healthy sizes stay dim");
+  assert.ok(row(10_000).includes(`${T.warning}10.0k ch`), "≥10k ch must tint warning");
+  assert.ok(row(50_000).includes(`${T.error}50.0k ch`), "≥50k ch must tint error");
+  assert.equal(stripAnsi(row(undefined)).trimEnd(), bare, "a call without a result has no size");
+  assert.ok(stripAnsi(row(50_000)).endsWith("  50.0k ch"));
 
   // A fact suffix must carry a fact (§9.7): below 100 ch there is no suffix at all.
-  assert.equal(suffix(0), "");
-  assert.equal(suffix(99), "");
-  assert.equal(stripAnsi(suffix(100)), "0.1k ch");
-
-  // Thresholds follow the family config convention (~/.pi/agent/pi-traceline.json).
-  configureSizeThresholds({ sizeWarningChars: 100, sizeErrorChars: 1_000 });
-  assert.ok(suffix(500).startsWith("\x1b[33m"));
-  assert.ok(suffix(2_000).startsWith("\x1b[31m"));
-  configureSizeThresholds(undefined);
-  assert.ok(suffix(500).startsWith(DIM));
+  assert.equal(stripAnsi(row(0)).trimEnd(), bare);
+  assert.equal(stripAnsi(row(99)).trimEnd(), bare);
+  assert.ok(stripAnsi(row(100)).endsWith("  0.1k ch"));
+  // Thresholds from the family config (~/.pi/agent/pi-traceline.json) set the live
+  // transcript's ink: tests/contract/pi-traceline-size-thresholds.test.ts.
 });
 
 test("ink derives from the theme when one is active", () => {
-  setTracelineThemeGetter(() => themed());
-  const line = oneLine(toolComp(), 80);
+  const line = rowOf(toolComp(), 80);
   assert.ok(line.includes(`${T.dim}~/projects/demo/`), `directory must use theme dim: ${JSON.stringify(line)}`);
   assert.ok(line.includes(`${T.success}›`), "bullet ink must use the theme success role");
   assert.ok(line.includes(`${T.text}\x1b[1mread\x1b[22m`), "verb must use the neutral theme text role");
@@ -276,15 +274,14 @@ test("the cut is a column: a block shares one body budget so ellipses and tails 
     "git log --oneline --graph --decorate --all --color=never --since='2 weeks ago' -n 50 | head -30",
     { result: { content: [{ type: "text", text: "w".repeat(200) }], isError: false } },
   );
-  setTracelineChat({ children: [a, b, c] });
-  const lines = [a, c].map((row) => stripAnsi(oneLine(row, 80)));
+  const rows = rowsOf([a, b, c], 80).map(stripAnsi);
+  const lines = [rows[0]!, rows[2]!];
   const cuts = lines.map((l) => l.indexOf("…"));
   assert.ok(cuts[0]! > 0, `expected truncation: ${JSON.stringify(lines[0])}`);
   assert.equal(cuts[0], cuts[1], `ellipsis columns differ: ${JSON.stringify(lines)}`);
   // Tails end flush at one column: the body ends where the block's widest suffix begins.
   const bodyEnds = lines.map((l) => l.slice(0, l.lastIndexOf(" ch") - 4).trimEnd().length);
   assert.equal(bodyEnds[0], bodyEnds[1], `tail-end columns differ: ${JSON.stringify(lines)}`);
-  setTracelineChat(undefined);
 });
 
 test("reserve holds a body to the shared block budget (§9.8)", () => {
@@ -309,7 +306,7 @@ test("the right edge breathes: 2-col inset and a ≥2-space body↔suffix gap (�
     callRendererComponent: { render: () => [`$ ${command}`] },
     result: { content: [{ type: "text", text: "y".repeat(200) }], isError: false },
   });
-  const line = stripAnsi(oneLine(comp, 80));
+  const line = stripAnsi(rowOf(comp, 80));
   assert.equal(line.length, 78, `row must end 2 columns short of the edge: ${JSON.stringify(line)}`);
   assert.ok(line.endsWith("0.2k ch"), line);
   assert.ok(line.includes("  0.2k ch"), `≥2-space gap before the suffix: ${JSON.stringify(line)}`);
@@ -320,29 +317,32 @@ test("the right edge breathes: 2-col inset and a ≥2-space body↔suffix gap (�
 });
 
 test("size column is block-scoped: one row over the floor lights every cell (§9.7)", () => {
-  const tiny = (over: SyntheticComp = {}) =>
-    toolComp({ result: { content: [{ type: "text", text: "ok" }], isError: false }, ...over });
+  // Reads of files in different directories, so no run folds (§9.9).
+  const tiny = (dir: string) =>
+    toolComp({
+      args: { path: `${homedir()}/${dir}/notes.md` },
+      result: { content: [{ type: "text", text: "ok" }], isError: false },
+      callRendererComponent: { render: () => [`read ~/${dir}/notes.md`] },
+    });
   const big = toolComp();
 
   // Isolated all-tiny block: no size suffixes at all — the right edge stays clean.
-  const a = tiny();
-  const b = tiny();
-  setTracelineChat({ children: [a, b] });
-  assert.equal(stripAnsi(toolFactSuffix(a)), "");
-  assert.equal(stripAnsi(toolFactSuffix(b)), "");
+  const clean = rowsOf([tiny("alpha"), tiny("beta")], 80).map(stripAnsi);
+  assert.equal(clean.length, 2);
+  for (const line of clean) assert.ok(!line.includes(" ch"), line);
 
   // Mixed block: the 1.4k row lights the column; tiny neighbours render their cells.
-  const c = tiny();
-  const d = tiny();
-  setTracelineChat({ children: [c, big, d] });
-  assert.equal(stripAnsi(toolFactSuffix(c)), "0.0k ch");
-  assert.equal(stripAnsi(toolFactSuffix(d)), "0.0k ch");
+  const lit = rowsOf([tiny("alpha"), big, tiny("beta")], 80).map(stripAnsi);
+  assert.equal(lit.length, 3);
+  assert.ok(lit[0]!.endsWith("  0.0k ch"), lit[0]);
+  assert.ok(lit[2]!.endsWith("  0.0k ch"), lit[2]);
 
-  // Visible prose breaks the block: across it, a tiny row stays clean.
-  const e = tiny();
+  // Visible prose breaks the block: across it, a tiny row stays clean. Prose is the
+  // live transcript's assistant rows, so this part renders there.
+  const e = tiny("alpha");
   const prose = assistantBefore([e], [{ type: "text", text: "done reading" }]);
   setTracelineChat({ children: [big, prose, e] });
-  assert.equal(stripAnsi(toolFactSuffix(e)), "");
+  assert.ok(!stripAnsi(oneLine(e, 80)).includes(" ch"));
   setTracelineChat(undefined);
 });
 
@@ -360,19 +360,17 @@ test("path emphasis dims the boring prefix: block-common directory or cwd, tail 
   const p1 = edit(`${home}/projects/site/src/pages/product.astro`);
   const p2 = edit(`${home}/projects/site/src/data/site.ts`);
   const p3 = edit(`${home}/projects/site/src/components/Cta.astro`);
-  setTracelineChat({ children: [p1, p2, p3] });
-  const line = oneLine(p1, 100);
-  assert.ok(line.includes(`${DIM}~/projects/site/src/\x1b[0m`), `common prefix dims: ${JSON.stringify(line)}`);
+  const line = rowsOf([p1, p2, p3], 100)[0]!;
+  assert.ok(line.includes(`${T.dim}~/projects/site/src/\x1b[39m`), `common prefix dims: ${JSON.stringify(line)}`);
   assert.ok(line.includes("\x1b[1mpages/product.astro\x1b[22m"), `divergent tail bold: ${JSON.stringify(line)}`);
 
   // cwd is boring by default — and collapses to ./ (§9.5): the in-repo path renders
   // cwd-relative behind a dim ./ while the out-of-cwd neighbour keeps its absolute form.
   const inRepo = edit(`${home}/projects/site/src/lib/util.ts`, `${home}/projects/site`);
   const inTmp = edit("/tmp/scratch-note.md", `${home}/projects/site`);
-  setTracelineChat({ children: [inRepo, inTmp] });
   assert.equal(cwdRelativePath(inRepo, String(inRepo.args?.path)), "./src/lib/util.ts");
-  const repoLine = oneLine(inRepo, 100);
-  assert.ok(repoLine.includes(`${DIM}./\x1b[0m`), `collapsed cwd dims: ${JSON.stringify(repoLine)}`);
+  const repoLine = rowsOf([inRepo, inTmp], 100)[0]!;
+  assert.ok(repoLine.includes(`${T.dim}./\x1b[39m`), `collapsed cwd dims: ${JSON.stringify(repoLine)}`);
   assert.ok(repoLine.includes("\x1b[1msrc/lib/util.ts\x1b[22m"), `sub-cwd tail bold: ${JSON.stringify(repoLine)}`);
 
 });
@@ -384,102 +382,83 @@ test("cwd collapses to ./: two columns of ambient context instead of thirty (§9
     toolComp({ args: { path }, cwd, callRendererComponent: { render: () => [`read ${tildify(path)}`] } });
 
   // Lone in-repo row: dim ./dir/, bold basename — calm, short, unambiguous.
-  setTracelineChat(undefined);
-  const lone = read(`${cwd}/src/pages/product.astro`);
-  const line = oneLine(lone, 100);
+  const line = rowOf(read(`${cwd}/src/pages/product.astro`), 100);
   assert.ok(stripAnsi(line).includes("read ./src/pages/product.astro"), JSON.stringify(stripAnsi(line)));
-  assert.ok(line.includes(`${DIM}./src/pages/\x1b[0m`), JSON.stringify(line));
+  assert.ok(line.includes(`${T.dim}./src/pages/\x1b[39m`), JSON.stringify(line));
   assert.ok(line.includes("\x1b[1mproduct.astro\x1b[22m"), JSON.stringify(line));
 
   // Outside cwd the tildified absolute form survives — the asymmetry is the information.
-  const outside = read(`${home}/reference/notes.md`);
-  assert.ok(stripAnsi(oneLine(outside, 100)).includes("read ~/reference/notes.md"));
+  assert.ok(stripAnsi(rowOf(read(`${home}/reference/notes.md`), 100)).includes("read ~/reference/notes.md"));
 
   // A block diverging at the repo root brightens whole relative paths past the dim ./.
-  const a = read(`${cwd}/README.md`);
-  const b = read(`${cwd}/src/data/site.ts`);
-  setTracelineChat({ children: [a, b] });
-  assert.ok(oneLine(a, 100).includes("\x1b[1mREADME.md\x1b[22m"));
-  assert.ok(oneLine(b, 100).includes("\x1b[1msrc/data/site.ts\x1b[22m"));
+  const [a, b] = rowsOf([read(`${cwd}/README.md`), read(`${cwd}/src/data/site.ts`)], 100);
+  assert.ok(a!.includes("\x1b[1mREADME.md\x1b[22m"), JSON.stringify(a));
+  assert.ok(b!.includes("\x1b[1msrc/data/site.ts\x1b[22m"), JSON.stringify(b));
 
   // But ./ counts like ~: a block diverging under one src/ dims ./src/ as shared.
-  const c = read(`${cwd}/src/pages/product.astro`);
-  const d = read(`${cwd}/src/data/site.ts`);
-  setTracelineChat({ children: [c, d] });
-  const lineC = oneLine(c, 100);
-  assert.ok(lineC.includes(`${DIM}./src/\x1b[0m`), JSON.stringify(lineC));
+  const lineC = rowsOf([read(`${cwd}/src/pages/product.astro`), read(`${cwd}/src/data/site.ts`)], 100)[0]!;
+  assert.ok(lineC.includes(`${T.dim}./src/\x1b[39m`), JSON.stringify(lineC));
   assert.ok(lineC.includes("\x1b[1mpages/product.astro\x1b[22m"), JSON.stringify(lineC));
-  setTracelineChat(undefined);
 });
 
-test("status lives in the bullet: red error, blue running, green success; verbs neutral", () => {
-  const success = oneLine(toolComp(), 80);
-  const error = oneLine(toolComp({ result: { content: [], isError: true } }), 80);
-  const running = oneLine(toolComp({ result: undefined, isPartial: true }), 80);
-  assert.ok(success.includes("\x1b[32m›"), "success bullet green");
-  assert.ok(error.includes("\x1b[31m›"), "error bullet red");
-  assert.ok(running.includes("\x1b[34m›"), "running bullet blue");
+test("status lives in the bullet: error, running and success ink; verbs neutral", () => {
+  const success = rowOf(toolComp(), 80);
+  const error = rowOf(toolComp({ result: { content: [], isError: true } }), 80);
+  const running = rowOf(toolComp({ result: undefined, isPartial: true }), 80);
+  assert.ok(success.includes(`${T.success}›`), "success bullet");
+  assert.ok(error.includes(`${T.error}›`), "error bullet");
+  assert.ok(running.includes(`${T.accent}›`), "running bullet (the theme's accent)");
 
   // Verbs are neutral bold (design language §2/§9.2); only a failed call tints its verb.
-  assert.ok(success.includes("\x1b[1mread\x1b[22m"), "healthy verb must be neutral bold");
-  assert.ok(!success.includes("\x1b[32m\x1b[1mread"), "healthy verb must not be success-tinted");
-  assert.ok(error.includes("\x1b[31m\x1b[1mread\x1b[22m"), "failed verb keeps the error tint");
+  assert.ok(success.includes(`${T.text}\x1b[1mread\x1b[22m`), "healthy verb must be neutral bold");
+  assert.ok(!success.includes(`${T.success}\x1b[1mread`), "healthy verb must not be success-tinted");
+  assert.ok(error.includes(`${T.error}\x1b[1mread\x1b[22m`), "failed verb keeps the error tint");
 });
 
 test("errors tint the discriminators: basename and bash head go error-bold on failed rows (§9.2)", () => {
-  setTracelineThemeGetter(() => themed());
-  try {
-    const failedRead = oneLine(toolComp({ result: { content: [], isError: true } }), 80);
-    assert.ok(failedRead.includes(`${T.error}\x1b[1mread\x1b[22m`), `failed verb error-bold: ${JSON.stringify(failedRead)}`);
-    assert.ok(failedRead.includes(`${T.error}\x1b[1mfile.ts\x1b[22m`), `failed basename error-bold: ${JSON.stringify(failedRead)}`);
+  const failedRead = rowOf(toolComp({ result: { content: [], isError: true } }), 80);
+  assert.ok(failedRead.includes(`${T.error}\x1b[1mread\x1b[22m`), `failed verb error-bold: ${JSON.stringify(failedRead)}`);
+  assert.ok(failedRead.includes(`${T.error}\x1b[1mfile.ts\x1b[22m`), `failed basename error-bold: ${JSON.stringify(failedRead)}`);
 
-    const failedBash = oneLine(
-      toolComp({
-        toolName: "bash",
-        args: { command: "npm test" },
-        result: { content: [{ type: "text", text: "boom" }], isError: true },
-        callRendererComponent: { render: () => ["$ npm test"] },
-      }),
-      80,
-    );
-    assert.ok(failedBash.includes(`${T.error}\x1b[1m$\x1b[22m`), `failed $ error-bold: ${JSON.stringify(failedBash)}`);
-    assert.ok(failedBash.includes(`${T.error}\x1b[1mnpm\x1b[22m`), `failed head error-bold: ${JSON.stringify(failedBash)}`);
-    assert.ok(failedBash.includes(`${T.dim} test`), `failed args stay dim: ${JSON.stringify(failedBash)}`);
+  const failedBash = rowOf(
+    toolComp({
+      toolName: "bash",
+      args: { command: "npm test" },
+      result: { content: [{ type: "text", text: "boom" }], isError: true },
+      callRendererComponent: { render: () => ["$ npm test"] },
+    }),
+    80,
+  );
+  assert.ok(failedBash.includes(`${T.error}\x1b[1m$\x1b[22m`), `failed $ error-bold: ${JSON.stringify(failedBash)}`);
+  assert.ok(failedBash.includes(`${T.error}\x1b[1mnpm\x1b[22m`), `failed head error-bold: ${JSON.stringify(failedBash)}`);
+  assert.ok(failedBash.includes(`${T.dim} test`), `failed args stay dim: ${JSON.stringify(failedBash)}`);
 
-    // Healthy rows untouched: discriminators stay neutral text-bold.
-    const healthy = oneLine(toolComp(), 80);
-    assert.ok(healthy.includes(`${T.text}\x1b[1mfile.ts\x1b[22m`), `healthy basename text-bold: ${JSON.stringify(healthy)}`);
-  } finally {
-    setTracelineThemeGetter(undefined);
-  }
+  // Healthy rows untouched: discriminators stay neutral text-bold.
+  const healthy = rowOf(toolComp(), 80);
+  assert.ok(healthy.includes(`${T.text}\x1b[1mfile.ts\x1b[22m`), `healthy basename text-bold: ${JSON.stringify(healthy)}`);
 });
 
 test("no plain ink in native rows: unstyled spans demote to dim, accents and bold survive (§9.6)", () => {
-  setTracelineThemeGetter(() => themed());
-  try {
-    const comp = toolComp({
-      toolName: "grep",
-      args: { pattern: "TOOL" },
-      callRendererComponent: { render: () => ["grep \x1b[36mTOOL\x1b[0m in extensions/ \x1b[1mnow\x1b[22m"] },
-    });
-    const line = oneLine(comp, 100);
-    assert.ok(line.includes("\x1b[36mTOOL\x1b[0m"), `deliberate accents survive: ${JSON.stringify(line)}`);
-    assert.ok(line.includes(`${T.dim} in extensions/ \x1b[39m`), `unstyled spans demote to dim: ${JSON.stringify(line)}`);
-    assert.ok(line.includes("\x1b[1mnow\x1b[22m") && !line.includes(`${T.dim}now`), `bold-only spans survive: ${JSON.stringify(line)}`);
+  const comp = toolComp({
+    toolName: "grep",
+    args: { pattern: "TOOL" },
+    callRendererComponent: { render: () => ["grep \x1b[36mTOOL\x1b[0m in extensions/ \x1b[1mnow\x1b[22m"] },
+  });
+  const line = rowOf(comp, 100);
+  assert.ok(line.includes("\x1b[36mTOOL\x1b[0m"), `deliberate accents survive: ${JSON.stringify(line)}`);
+  assert.ok(line.includes(`${T.dim} in extensions/ \x1b[39m`), `unstyled spans demote to dim: ${JSON.stringify(line)}`);
+  assert.ok(line.includes("\x1b[1mnow\x1b[22m") && !line.includes(`${T.dim}now`), `bold-only spans survive: ${JSON.stringify(line)}`);
 
-    // Unit edges: OSC sequences pass through untouched and are never counted as text.
-    const osc = "\x1b]8;;https://x.test\x1b\\\x1b[35mlink\x1b[0m\x1b]8;;\x1b\\ tail";
-    const out = dimUnstyledSpans(osc, themed());
-    assert.ok(out.includes("\x1b]8;;https://x.test\x1b\\"), `OSC preserved: ${JSON.stringify(out)}`);
-    assert.ok(out.includes(`${T.dim} tail`) || out.includes(`${T.dim}tail`), `trailing plain text dims: ${JSON.stringify(out)}`);
-  } finally {
-    setTracelineThemeGetter(undefined);
-  }
+  // Unit edges: OSC sequences pass through untouched and are never counted as text.
+  const osc = "\x1b]8;;https://x.test\x1b\\\x1b[35mlink\x1b[0m\x1b]8;;\x1b\\ tail";
+  const out = dimUnstyledSpans(osc, CODED_THEME);
+  assert.ok(out.includes("\x1b]8;;https://x.test\x1b\\"), `OSC preserved: ${JSON.stringify(out)}`);
+  assert.ok(out.includes(`${T.dim} tail`) || out.includes(`${T.dim}tail`), `trailing plain text dims: ${JSON.stringify(out)}`);
 });
 
 test("fallback rendering when a tool has no native call renderer", () => {
   const comp = toolComp({ toolName: "mcp", args: { foo: "bar" }, callRendererComponent: undefined, result: undefined, isPartial: true });
-  const visible = stripAnsi(oneLine(comp, 80));
+  const visible = stripAnsi(rowOf(comp, 80));
   assert.ok(visible.includes('mcp {"foo":"bar"}'), visible);
 });
 
@@ -492,107 +471,98 @@ test("bash rows: timeout stripped, $ anchors bold, head command L0-bold, rest on
       render: () => [`$ ${command} (timeout 10s)`],
     },
   });
-  const line = oneLine(comp, 120);
+  const line = rowOf(comp, 120);
   const visible = stripAnsi(line);
   assert.ok(!visible.includes("timeout"), `timeout boilerplate must be stripped: ${visible}`);
   assert.ok(visible.includes("$ pwd && git remote -v 2>/dev/null | head -5"), visible);
-  assert.ok(line.includes("\x1b[1m$\x1b[22m"), "the $ prompt anchors the row in neutral bold");
-  // Raw fallback (no theme): everything between crowns dims in maximal runs —
-  // middleTruncate replays the active ink after a cut (§5), so a run survives
-  // truncation without stranding its tail.
-  assert.ok(line.includes(`${DIM} && \x1b[0m`), "the operator must sit in a dim run");
-  assert.ok(line.includes(`${DIM} remote -v 2>/dev/null | head -5\x1b[0m`), "arguments, redirects, and pipe filters share one dim run");
+  assert.ok(line.includes(`${T.text}\x1b[1m$\x1b[22m`), "the $ prompt anchors the row in neutral bold");
+  // Everything between crowns dims in maximal runs — middleTruncate replays the
+  // active ink after a cut (§5), so a run survives truncation without stranding its tail.
+  assert.ok(line.includes(`${T.dim} && \x1b[39m`), `the operator must sit in a dim run: ${JSON.stringify(line)}`);
+  assert.ok(line.includes(`${T.dim} remote -v 2>/dev/null | head -5\x1b[39m`), "arguments, redirects, and pipe filters share one dim run");
 
   // With a theme (design language §2/§9.3/§9.4): one supporting grey — each
   // command's head word renders L0-bold, the bash row's basename; arguments and
   // plumbing all sit at L3-dim. No muted level in a bash body (a gist line is §9.15's exception).
-  setTracelineThemeGetter(() => themed());
-  const body = inkBashBody("pwd && git remote -v 2>/dev/null");
-  assert.ok(body.startsWith(`${T.text}\x1b[1mpwd\x1b[22m`), `head command must be bold text: ${JSON.stringify(body)}`);
+  const body = bashRow("pwd && git remote -v 2>/dev/null");
+  assert.ok(body.includes(`${T.text}\x1b[1mpwd\x1b[22m`), `head command must be bold text: ${JSON.stringify(body)}`);
   assert.ok(body.includes(`${T.dim} && `), `operators must be dim: ${JSON.stringify(body)}`);
   assert.ok(body.includes(`${T.text}\x1b[1mgit\x1b[22m`), `&& starts a new command — its head is bold (§9.4): ${JSON.stringify(body)}`);
   assert.ok(body.includes(`${T.dim} remote -v`), `arguments of later commands stay dim: ${JSON.stringify(body)}`);
   assert.ok(!body.includes(T.muted), `no muted ink in a bash body: ${JSON.stringify(body)}`);
 
   // Env assignments are not the command: the head scans past them.
-  const env = inkBashBody("FOO=1 npm test");
+  const env = bashRow("FOO=1 npm test");
   assert.ok(env.includes(`${T.dim}FOO=1 \x1b[39m`), `assignments dim: ${JSON.stringify(env)}`);
   assert.ok(env.includes(`${T.text}\x1b[1mnpm\x1b[22m`), `head after assignments is bold text: ${JSON.stringify(env)}`);
   assert.ok(env.includes(`${T.dim} test`), `arguments dim: ${JSON.stringify(env)}`);
 
   // After a ⋯ && elision the head of the surviving command stays bright.
-  const elided = inkBashBody("\u22ef && npm run typecheck");
-  assert.ok(stripAnsi(elided).startsWith("\u22ef && npm"), stripAnsi(elided));
+  const elided = bashRow("\u22ef && npm run typecheck");
+  assert.ok(stripAnsi(elided).startsWith("  ▏ › $ \u22ef && npm"), stripAnsi(elided));
   assert.ok(elided.includes(`${T.text}\x1b[1mnpm\x1b[22m`), `head after ⋯ must be bold text: ${JSON.stringify(elided)}`);
   assert.ok(elided.includes(`${T.dim} run typecheck`), `tail arguments dim: ${JSON.stringify(elided)}`);
-  setTracelineThemeGetter(undefined);
 
   // Unit edges: heredoc markers dim; quoted near-misses stay data.
-  assert.ok(inkBashBody("cat <<'EOF'").includes(`${DIM} <<'EOF'\x1b[0m`));
-  assert.equal(stripAnsi(inkBashBody("echo 'a&&b'")), "echo 'a&&b'", "unspaced quoted operators are left alone");
-  assert.ok(!inkBashBody("echo 'a&&b'").includes(`${DIM}&&`), "a quoted && must not be split out");
+  assert.ok(bashRow("cat <<'EOF'").includes(`${T.dim} <<'EOF'\x1b[39m`));
+  assert.equal(stripAnsi(bashRow("echo 'a&&b'")).trimEnd(), "  ▏ › $ echo 'a&&b'", "unspaced quoted operators are left alone");
+  assert.ok(!bashRow("echo 'a&&b'").includes(`${T.dim}&&`), "a quoted && must not be split out");
 });
 
 test("real command heads are bold: sequencers re-arm, filters stay dim, crowns are rationed (§9.4)", () => {
-  setTracelineThemeGetter(() => themed());
-  try {
-    const bold = (word: string) => `${T.text}\x1b[1m${word}\x1b[22m`;
+  const bold = (word: string) => `${T.text}\x1b[1m${word}\x1b[22m`;
 
-    // Sequencers start new commands, but the crown is rationed (§9.4): the cd
-    // preamble and the printf plumbing demote, and the real command pops.
-    const chain = inkBashBody("cd /tmp/x && printf 'HEAD ' ; git rev-parse HEAD | head -3");
-    assert.ok(chain.includes(bold("git")), `git is the row's real command: ${JSON.stringify(chain)}`);
-    assert.ok(!chain.includes(bold("cd")), `a cd preamble never outshines the point: ${JSON.stringify(chain)}`);
-    assert.ok(!chain.includes(bold("printf")), `plumbing demotes beside a real command: ${JSON.stringify(chain)}`);
-    assert.ok(chain.includes(`${T.dim} rev-parse HEAD`), `arguments stay dim: ${JSON.stringify(chain)}`);
-    // A pipe continues the command: `head -3` is a filter and stays dim (§9.4).
-    assert.ok(!chain.includes(bold("head")), `pipe tails must not bold: ${JSON.stringify(chain)}`);
+  // Sequencers start new commands, but the crown is rationed (§9.4): the cd
+  // preamble and the printf plumbing demote, and the real command pops.
+  const chain = bashRow("cd /tmp/x && printf 'HEAD ' ; git rev-parse HEAD | head -3");
+  assert.ok(chain.includes(bold("git")), `git is the row's real command: ${JSON.stringify(chain)}`);
+  assert.ok(!chain.includes(bold("cd")), `a cd preamble never outshines the point: ${JSON.stringify(chain)}`);
+  assert.ok(!chain.includes(bold("printf")), `plumbing demotes beside a real command: ${JSON.stringify(chain)}`);
+  assert.ok(chain.includes(`${T.dim} rev-parse HEAD`), `arguments stay dim: ${JSON.stringify(chain)}`);
+  // A pipe continues the command: `head -3` is a filter and stays dim (§9.4).
+  assert.ok(!chain.includes(bold("head")), `pipe tails must not bold: ${JSON.stringify(chain)}`);
 
-    // Flattened line breaks are new commands; a `set -…` preamble demotes (§9.4)
-    // and consumes its own slot, so its flag arguments cannot inherit the crown.
-    const script = inkBashBody("set -euo pipefail \u21b5 mkdir -p /tmp/x \u21b5 npm pack");
-    for (const head of ["mkdir", "npm"]) {
-      assert.ok(script.includes(bold(head)), `${head} must be a bold head: ${JSON.stringify(script)}`);
-    }
-    assert.ok(!script.includes(bold("set")), `set -euo pipefail is throat-clearing: ${JSON.stringify(script)}`);
-    assert.ok(!script.includes(bold("pipefail")), `set consumes its own slot: ${JSON.stringify(script)}`);
-
-    // Env assignments still scan past, per command.
-    const env = inkBashBody("FOO=1 npm test && BAR=2 node x.js");
-    assert.ok(env.includes(bold("npm")) && env.includes(bold("node")), JSON.stringify(env));
-    assert.ok(env.includes(`${T.dim} test && BAR=2 \x1b[39m`), `assignments and operators share the dim run: ${JSON.stringify(env)}`);
-
-    // Heredoc bodies are inert: no heads between <<TAG and its terminator, and quote
-    // tracking suspends (§9.4) — a heredoc apostrophe cannot silence later commands.
-    const heredoc = inkBashBody("cat <<'EOF' \u21b5 alpha don't beta \u21b5 EOF \u21b5 git diff");
-    assert.ok(heredoc.includes(bold("cat")), JSON.stringify(heredoc));
-    assert.ok(!heredoc.includes(bold("alpha")), `heredoc body lines are data, not commands: ${JSON.stringify(heredoc)}`);
-    assert.ok(!heredoc.includes(bold("EOF")), `the terminator is not a command: ${JSON.stringify(heredoc)}`);
-    assert.ok(heredoc.includes(bold("git")), `after the terminator, heads re-arm: ${JSON.stringify(heredoc)}`);
-    // Trailing plumbing after a heredoc still demotes beside the real command.
-    const heredocEcho = inkBashBody("cat <<'EOF' \u21b5 alpha \u21b5 EOF \u21b5 echo done");
-    assert.ok(heredocEcho.includes(bold("cat")) && !heredocEcho.includes(bold("echo")), JSON.stringify(heredocEcho));
-
-    // A ↵ inside an open quote is data (§9.4): a flattened inline script crowns
-    // its interpreter once and nothing inside the string; the closing quote is
-    // apparatus (§9.4) and the pipe filter cannot inherit the crown.
-    const closer = inkBashBody("node -e ' \u21b5 const x = 1; \u21b5 ' | tail -2");
-    assert.ok(closer.includes(bold("node")), JSON.stringify(closer));
-    assert.ok(!closer.includes(bold("const")), `quoted script lines are data, not commands: ${JSON.stringify(closer)}`);
-    assert.ok(!closer.includes(bold("'")), `a lone quote is not a head: ${JSON.stringify(closer)}`);
-    assert.ok(!closer.includes(bold("tail")), `the filter must not inherit the crown: ${JSON.stringify(closer)}`);
-    const bracket = inkBashBody("[ -f dist ] && echo ok");
-    assert.ok(!bracket.includes(bold("[")) && !bracket.includes(bold("-f")), JSON.stringify(bracket));
-    assert.ok(bracket.includes(bold("echo")), `with no real command, the first operative head keeps the crown (§9.4): ${JSON.stringify(bracket)}`);
-
-    // Failed rows tint every crowned head error (§9.2 × §9.4).
-    const failed = { toolName: "bash", result: { content: [], isError: true } };
-    const red = inkBashBody("pwd && git push", failed);
-    assert.ok(red.includes(`${T.error}\x1b[1mpwd\x1b[22m`), JSON.stringify(red));
-    assert.ok(red.includes(`${T.error}\x1b[1mgit\x1b[22m`), JSON.stringify(red));
-  } finally {
-    setTracelineThemeGetter(undefined);
+  // Flattened line breaks are new commands; a `set -…` preamble demotes (§9.4)
+  // and consumes its own slot, so its flag arguments cannot inherit the crown.
+  const script = bashRow("set -euo pipefail \u21b5 mkdir -p /tmp/x \u21b5 npm pack");
+  for (const head of ["mkdir", "npm"]) {
+    assert.ok(script.includes(bold(head)), `${head} must be a bold head: ${JSON.stringify(script)}`);
   }
+  assert.ok(!script.includes(bold("set")), `set -euo pipefail is throat-clearing: ${JSON.stringify(script)}`);
+  assert.ok(!script.includes(bold("pipefail")), `set consumes its own slot: ${JSON.stringify(script)}`);
+
+  // Env assignments still scan past, per command.
+  const env = bashRow("FOO=1 npm test && BAR=2 node x.js");
+  assert.ok(env.includes(bold("npm")) && env.includes(bold("node")), JSON.stringify(env));
+  assert.ok(env.includes(`${T.dim} test && BAR=2 \x1b[39m`), `assignments and operators share the dim run: ${JSON.stringify(env)}`);
+
+  // Heredoc bodies are inert: no heads between <<TAG and its terminator, and quote
+  // tracking suspends (§9.4) — a heredoc apostrophe cannot silence later commands.
+  const heredoc = bashRow("cat <<'EOF' \u21b5 alpha don't beta \u21b5 EOF \u21b5 git diff");
+  assert.ok(heredoc.includes(bold("cat")), JSON.stringify(heredoc));
+  assert.ok(!heredoc.includes(bold("alpha")), `heredoc body lines are data, not commands: ${JSON.stringify(heredoc)}`);
+  assert.ok(!heredoc.includes(bold("EOF")), `the terminator is not a command: ${JSON.stringify(heredoc)}`);
+  assert.ok(heredoc.includes(bold("git")), `after the terminator, heads re-arm: ${JSON.stringify(heredoc)}`);
+  // Trailing plumbing after a heredoc still demotes beside the real command.
+  const heredocEcho = bashRow("cat <<'EOF' \u21b5 alpha \u21b5 EOF \u21b5 echo done");
+  assert.ok(heredocEcho.includes(bold("cat")) && !heredocEcho.includes(bold("echo")), JSON.stringify(heredocEcho));
+
+  // A ↵ inside an open quote is data (§9.4): a flattened inline script crowns
+  // its interpreter once and nothing inside the string; the closing quote is
+  // apparatus (§9.4) and the pipe filter cannot inherit the crown.
+  const closer = bashRow("node -e ' \u21b5 const x = 1; \u21b5 ' | tail -2");
+  assert.ok(closer.includes(bold("node")), JSON.stringify(closer));
+  assert.ok(!closer.includes(bold("const")), `quoted script lines are data, not commands: ${JSON.stringify(closer)}`);
+  assert.ok(!closer.includes(bold("'")), `a lone quote is not a head: ${JSON.stringify(closer)}`);
+  assert.ok(!closer.includes(bold("tail")), `the filter must not inherit the crown: ${JSON.stringify(closer)}`);
+  const bracket = bashRow("[ -f dist ] && echo ok");
+  assert.ok(!bracket.includes(bold("[")) && !bracket.includes(bold("-f")), JSON.stringify(bracket));
+  assert.ok(bracket.includes(bold("echo")), `with no real command, the first operative head keeps the crown (§9.4): ${JSON.stringify(bracket)}`);
+
+  // Failed rows tint every crowned head error (§9.2 × §9.4).
+  const red = bashRow("pwd && git push", { result: { content: [], isError: true } });
+  assert.ok(red.includes(`${T.error}\x1b[1mpwd\x1b[22m`), JSON.stringify(red));
+  assert.ok(red.includes(`${T.error}\x1b[1mgit\x1b[22m`), JSON.stringify(red));
 });
 
 test("crown selection over real shell shapes: attached ;, quote state, preambles, plumbing (§9.4)", () => {
@@ -650,16 +620,16 @@ test("multiline bash flattens to one line: tail survives, breaks marked, timeout
     args: { command, timeout: 70 },
     callRendererComponent: { render: () => nativeBashLines(command, 70) },
   });
-  const line = oneLine(comp, 160);
+  const line = rowOf(comp, 160);
   const visible = stripAnsi(line);
   assert.ok(visible.startsWith('  ▏ › $ python3 -c "'), visible);
   assert.ok(visible.includes("capture-pane"), `operative tail must survive: ${visible}`);
   assert.ok(visible.includes("\u21b5"), `original line breaks must be marked: ${visible}`);
-  assert.match(line, /\x1b\[90m[^\x1b]*\u21b5/, "break marks must sit inside a dim run");
+  assert.match(line, new RegExp(`\x1b\\[38;5;${THEME_CODES.dim}m[^\x1b]*\u21b5`), "break marks must sit inside a dim run");
   assert.ok(!visible.includes("timeout"), `timeout boilerplate stays stripped after flatten: ${visible}`);
 
   // Narrow widths fit this compound row by command (§9.8): every crowned head survives.
-  const narrow = stripAnsi(oneLine(comp, 60));
+  const narrow = stripAnsi(rowOf(comp, 60));
   assert.ok(narrow.includes("python3"), narrow);
   assert.equal(narrow.match(/\btmux\b/g)?.length, 2, narrow);
 
@@ -675,9 +645,9 @@ test("hyperlinked read rows (OSC 8, ST-terminated): text survives stripAnsi, URL
   assert.ok(tildify(linked).includes(`\x1b]8;;${url}\x1b\\`), "OSC URL must not be tildified");
 
   const comp = toolComp({ callRendererComponent: { render: () => [linked] } });
-  const line = oneLine(comp, 80);
+  const line = rowOf(comp, 80);
   assert.ok(
-    line.includes(`${DIM}~/projects/demo/\x1b[0m`),
+    line.includes(`${T.dim}~/projects/demo/\x1b[39m`),
     `path emphasis must apply on hyperlink terminals: ${JSON.stringify(line)}`,
   );
 });
@@ -685,7 +655,7 @@ test("hyperlinked read rows (OSC 8, ST-terminated): text survives stripAnsi, URL
 test("native invocation drops per-line expand hints and retains continuation text", () => {
   const render = () => ["grep /receipt/ in src (ctrl+o to expand)", "  body line"];
   const comp = toolComp({ toolName: "grep", callRendererComponent: { render } });
-  const visible = stripAnsi(oneLine(comp, 80));
+  const visible = stripAnsi(rowOf(comp, 80));
   assert.ok(!visible.includes("to expand"), visible);
   assert.ok(visible.includes("grep /receipt/ in src · body line"), visible);
 });

@@ -8,18 +8,16 @@ import { recordFacts } from "../../extensions/pi-traceline/records.ts";
 import { fitHeadline, mergeHeadlineFacts, recordCellText } from "../../extensions/pi-traceline/headline.ts";
 import { stripAnsi } from "../../extensions/_lib/ansi.ts";
 import { getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
-import { test, beforeEach } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { internals } from "../../extensions/pi-traceline/index.ts";
 import type { ToolRowLike } from "../../extensions/_lib/chat.ts";
+import { PLAIN_THEME, savedTraceRows } from "./runtime-fixtures.ts";
 
-const { toolFactSuffix, oneLine, setTracelineChat, setTracelineThemeGetter } = internals;
-
-beforeEach(() => {
-  setTracelineChat(undefined);
-  setTracelineThemeGetter(undefined);
-});
+// A finished call's row as text: its first line at WIDTH columns.
+function rowText(comp: ToolRowLike, width: number): string {
+  return stripAnsi(savedTraceRows([comp], width, { theme: PLAIN_THEME })[0]![0]!);
+}
 
 function bash(command: string, output: string, options: { error?: boolean } = {}): ToolRowLike {
   return {
@@ -272,36 +270,37 @@ test("overflow drops whole facts, deletions then the oldest, and counts them; ne
 test("a middle-cut command behind a headline never cuts the headline, its count or its `$` (§9.10)", () => {
   const command = `cd .worktrees/approval && pnpm test 2>&1 | tail -3; gh pr create --title "${"t".repeat(80)}" --body "${"b".repeat(200)}"`;
   const comp = bash(command, " Test Files  1 failed | 3 passed (4)\n      Tests  1 failed | 1471 passed (1472)\n", { error: true });
-  const line = stripAnsi(oneLine(comp, 80));
+  const line = rowText(comp, 80);
   assert.match(line, /› failed 1 of 1472 tests( \+\d+)? \$ \S/, line);
 });
 
 test("records lead the row; the command trails behind its `$` (§9.10)", () => {
   const output = `[main a4f21c9] x\n${PUSH_OK}${"x".repeat(300)}`;
   const comp = bash("git commit -m x && git push", output);
-  // No record in the suffix, and a 0.4k confirmation earns no size cell (§9.7).
-  assert.equal(stripAnsi(toolFactSuffix(comp, 200)), "");
-  const line = stripAnsi(oneLine(comp, 120));
+  // No record in the suffix, and a 0.4k confirmation earns no size cell (§9.7): even
+  // with room to spare, the row ends at its command.
+  assert.match(rowText(comp, 204).trimEnd(), /› committed a4f21c9 · pushed main \$ git commit -m x && git push$/);
+  const line = rowText(comp, 120);
   assert.ok(line.includes("committed a4f21c9 · pushed main $ git commit -m x && git push"), line);
   assert.ok(!line.includes(" ch"), line);
   // On a tighter row the cap (about a third, §9.10) drops the oldest fact whole,
   // and the command keeps its width.
-  const tight = stripAnsi(oneLine(comp, 100));
+  const tight = rowText(comp, 100);
   assert.ok(tight.includes("pushed main +1 $ git commit -m x && git push"), tight);
   assert.ok(!tight.includes("committed"), tight);
 });
 
 test("a ballooning record output re-earns its size cell at warning severity (§9.10)", () => {
   const comp = bash("git push", `${PUSH_OK}${"y".repeat(12_000)}`);
-  assert.match(stripAnsi(toolFactSuffix(comp, 200)), /^12\.[01]k ch$/);
-  const line = stripAnsi(oneLine(comp, 100));
+  assert.match(rowText(comp, 204).trimEnd(), /pushed main \$ git push {2,}12\.[01]k ch$/);
+  const line = rowText(comp, 100);
   assert.ok(line.includes("pushed main $ git push"), line);
   assert.ok(/12\.[01]k ch$/.test(line.trimEnd()), line);
 });
 
 test("a record-less bash row keeps `$ command` at the left edge", () => {
   const comp = bash("git status --short", " M index.ts\n");
-  const line = stripAnsi(oneLine(comp, 100));
+  const line = rowText(comp, 100);
   assert.match(line, /› \$ git status --short/);
 });
 

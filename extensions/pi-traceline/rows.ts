@@ -861,7 +861,6 @@ export function createTraceRows(surface: TraceSurface) {
     foldedRepetitionLine,
     ledgerView,
     leadingBlank,
-    toolFactSuffix,
     composedFacts,
     railPrefix,
     fitTraceLine,
