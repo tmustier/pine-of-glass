@@ -361,6 +361,12 @@ lines read as one calm block: dim apparatus, bold discriminators, status accents
 Nothing in a trace row shares ink with assistant prose. The full invocation and
 output stay one zoom away (§9.12).
 
+The same rows can be drawn outside the transcript, from a saved session's calls
+(traceline's `render.ts`), for example on a parked session's card. There nothing
+can be clicked or zoomed, so ledgers stay folded (§9.14), and a caller may keep
+every row to one line: a long command then fits by command (§9.8) rather than
+wrapping.
+
 ### 9.1 The block
 
 - every trace row opens with the dim `▏` rail, and consecutive rows fuse into one

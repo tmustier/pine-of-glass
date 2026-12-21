@@ -418,6 +418,29 @@ The dim `▏` rail joins consecutive tool calls into a visible block. Traceline 
 
 Read the [family design language](../../docs/design-language.md#9-trace-rows) for the full rendering rules.
 
+## Use from another extension
+
+`render.ts` draws tool calls as trace rows outside Pi's transcript, for example a saved session's calls on a card or in a report. It is the stable interface; `index.ts` and the other modules are not.
+
+```ts
+import { renderTraceRows } from "pine-of-glass/extensions/pi-traceline/render.ts";
+
+const rows = renderTraceRows(
+  [{ id: "call-1", name: "bash", args: { command: "npm test" }, result: { content: [{ type: "text", text: "ok" }] } }],
+  80,
+  { theme: ctx.ui.theme, cwd: ctx.cwd, wrap: false },
+);
+// [["  ▏ › $ npm test"]] in the theme's ink: one entry per row, each its lines
+```
+
+Each call takes the shape a session saves: the assistant's `toolCall` (`id`, `name`, `args`) and, if the call returned, its `toolResult` message (`content`, `details`, `isError`). A call without a result draws as still running. Consecutive calls fold as they do in the transcript, so a run of reads of one file is one row. Ledgers stay folded.
+
+- `wrap: false` keeps every row to one line; by default a long command wraps at command boundaries, as in the transcript
+- Pi's built-in tools draw their native invocation. For other tools, pass `renderers`, for example the ones `pi.registerToolRenderer` hands you; without them the row shows the tool's name and arguments
+- Pi's built-in renderers use Pi's global theme, so call it from inside Pi, or after `initTheme()` in a script
+
+Rendering does not change the live transcript.
+
 ## How Traceline works
 
 Traceline wraps Pi's tool-row renderer after the session starts. When reasoning is visible, it uses Pi's native renderer unchanged. When reasoning is hidden, it renders the compact trace.
