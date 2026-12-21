@@ -7,6 +7,10 @@
   as trace rows outside Pi's transcript, with the transcript's folds and facts, and leaves
   the live transcript as it was. `wrap: false` keeps every row to one line. Vibes uses it
   for the parked-session card.
+- Traceline's row grammar moved out of `index.ts` into `rows.ts`, which draws for a
+  surface: where rows sit, their theme, and whether commands wrap and ledgers open. The
+  live transcript and `render.ts` each pass their own, so neither touches the other's
+  state. Rendering is unchanged.
 
 ## 0.20.1 (2026-12-21)
 

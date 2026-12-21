@@ -18,7 +18,9 @@ import {
 
 import { isJsonObject } from "../_lib/boundary.ts";
 import type { ToolArgsLike, ToolCallRendererLike, ToolRowLike } from "../_lib/chat.ts";
-import { renderDetachedRows } from "./index.ts";
+import { createTraceRows } from "./rows.ts";
+import { TraceRenderCache } from "./render-cache.ts";
+import { TraceTopology } from "./topology.ts";
 
 /** A tool call as a session saves it: the assistant's call and, once it returned, its result. */
 export interface TraceCall {
@@ -82,7 +84,23 @@ export function renderTraceRows(calls: readonly TraceCall[], width: number, opti
       setExpanded: () => {},
     };
   });
-  return renderDetachedRows(rows, Math.max(1, width), options.theme, options.wrap ?? true).filter((lines) => lines.length > 0);
+  // A surface of its own: these rows, this theme, and a cache nothing activates, so the
+  // live transcript's state is never touched.
+  const chat = { children: rows };
+  const cache = new TraceRenderCache();
+  const trace = createTraceRows({
+    theme: () => options.theme,
+    chat: () => chat,
+    forgetChat: () => {},
+    cache,
+    topology: new TraceTopology(cache),
+    wrap: options.wrap ?? true,
+    ledgers: false,
+  });
+  // The transcript's blank line before a block is the caller's to place.
+  return rows
+    .map((row) => trace.renderTraceRow(row, Math.max(1, width)).filter((line) => line !== ""))
+    .filter((lines) => lines.length > 0);
 }
 
 // Pi's built-in tools, whose renderers draw the native call line traceline builds on (§9.6).
