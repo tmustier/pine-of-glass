@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.1 (2026-12-21)
+
+- Releases publish from GitHub Actions through npm trusted publishing, with provenance
+  recording the commit and workflow that built each version. No npm token can publish
+  the package. `package.json` now names the repository.
+
 ## 0.20.0 (2026-12-21)
 
 - Traceline summaries ask for no prompt cache (`cacheRetention: "none"`); a batch never
