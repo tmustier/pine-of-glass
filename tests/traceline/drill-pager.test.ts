@@ -259,3 +259,17 @@ test("an image-bearing read wears `png W×H` in the size cell's berth, dim", () 
   setTracelineChat({ children: [multi] });
   assert.equal(stripAnsi(toolFactSuffix(multi)), "2 images");
 });
+
+test("the pager draws session text with no escape but colour and links (§9)", () => {
+  setCapabilities({ images: null, trueColor: true, hyperlinks: false });
+  const title = "\x1b]0;retitled\x07";
+  const row = imageRow({
+    toolName: "papercut",
+    args: { note: `a note${title}` },
+    result: { content: [{ type: "text", text: `Recorded\x9b2J ${title}locally` }], isError: false },
+  });
+  delete row.callRendererComponent;
+  const lines = pagerFor([row]).render(80);
+  assert.match(lines.map(stripAnsi).join("\n"), /Recorded2J locally/);
+  for (const line of lines) assert.doesNotMatch(line, /\x1b(?!\[[0-9;:]*m|\]8;)|[\x00-\x1a\x1c-\x1f\x7f-\x9f]/, JSON.stringify(line));
+});

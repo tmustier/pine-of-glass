@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { type KeyId, type TUI } from "@earendil-works/pi-tui";
-import { stripAnsi } from "../_lib/ansi.ts";
+import { stripAnsi, terminalSafeLines } from "../_lib/ansi.ts";
 import { captureTui } from "../_lib/capture.ts";
 import {
   findChatContainer,
@@ -170,7 +170,7 @@ function patchToolRowPrototype(proto: TraceMousePrototype): void {
       });
     },
     decorateNative: (row, lines) => drillDecorateNativeRow(
-      currentTheme(), row, lines, ink(currentTheme(), statusTone(row), TOOL_BULLET),
+      currentTheme(), row, terminalSafeLines(lines), ink(currentTheme(), statusTone(row), TOOL_BULLET),
     ),
     viewChanged: (rows) => rows.forEach((row) => renderCache.dirty(row)),
   }, topologyChanged);
