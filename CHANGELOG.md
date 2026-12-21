@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 (2026-12-21)
 
 - Traceline summaries ask for no prompt cache (`cacheRetention: "none"`); a batch never
   reuses the previous one's prompt. On a Pi with `pi.appendUsage`, each request's usage
@@ -14,6 +14,8 @@
 - Cachemire takes a `claude-code` model's cache lifetime from its Pi `promptCache` record
   for the active retention tier, so a provider or `models.json` override that declares 5
   minutes runs a 5-minute clock. Models that declare nothing keep the 1-hour clock.
+- Traceline's compact rows refresh when Pi 1.10+ defers tool-argument updates until its
+  own render, so a row no longer keeps showing an earlier path.
 
 ## 0.19.1 (2026-12-12)
 
