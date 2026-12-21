@@ -367,6 +367,13 @@ can be clicked or zoomed, so ledgers stay folded (§9.14), and a caller may keep
 every row to one line: a long command then fits by command (§9.8) rather than
 wrapping.
 
+A row carries only colour (SGR) and links (OSC 8) to the terminal. Tool arguments
+and results are session text, which can hold escape sequences: a path that sets
+the window title, a command that clears the screen. Every row line, and every
+text line of the peek pager (§9.13), passes through one filter that keeps those
+two and drops every other escape sequence and control character, whichever
+renderer drew the line.
+
 ### 9.1 The block
 
 - every trace row opens with the dim `▏` rail, and consecutive rows fuse into one

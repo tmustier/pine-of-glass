@@ -4,7 +4,7 @@
 // render.ts a saved session's. Nothing here reads Pi's chat or theme any other way.
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { rawIndexAtVisibleIndex, rawIndexBeforeVisibleIndex, stripAnsi } from "../_lib/ansi.ts";
+import { rawIndexAtVisibleIndex, rawIndexBeforeVisibleIndex, stripAnsi, terminalSafe } from "../_lib/ansi.ts";
 import {
   isNoticeRow,
   isToolRow,
@@ -833,7 +833,7 @@ export function createTraceRows(surface: TraceSurface) {
     return true;
   }
 
-  function renderTraceRow(comp: ToolRowLike, width: number): string[] {
+  function traceRowLines(comp: ToolRowLike, width: number): string[] {
     const read = readRun(comp);
     if (read) {
       if (read.index > 0) return []; // a later call: the unit's first row carries the fold
@@ -853,7 +853,7 @@ export function createTraceRows(surface: TraceSurface) {
   }
 
   return {
-    renderTraceRow,
+    renderTraceRow: (comp: ToolRowLike, width: number) => traceRowLines(comp, width).map(terminalSafe), // only colour and links (§9)
     rowLines,
     readRun,
     repetitionRun,

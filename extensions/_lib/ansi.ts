@@ -58,3 +58,44 @@ export function rawIndexBeforeVisibleIndex(line: string, target: number): number
   }
   return line.length;
 }
+
+// Session text (tool arguments, results) reaches rows verbatim, and may carry escape
+// sequences of its own: a path that retitles the window, output that clears the screen.
+// A row needs only colour and links (design language §9).
+const SAFE_SEQUENCE = /\x1b\[[0-9;:]*m|\x1b\]8;[^\x00-\x1f\x7f-\x9f]*(?:\x07|\x1b\\)/y;
+const CSI_OR_ESC = /\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[P^_X][^\x1b]*(?:\x1b\\)?|[ -/]*[0-~]?)/y;
+
+/** Keep colour (SGR) and links (OSC 8); drop every other escape sequence and control character. */
+export function terminalSafe(line: string): string {
+  if (!/[\x00-\x1f\x7f-\x9f]/.test(line)) return line;
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const code = line.charCodeAt(i);
+    if (code === 0x1b) {
+      SAFE_SEQUENCE.lastIndex = i;
+      const safe = SAFE_SEQUENCE.exec(line);
+      if (safe) {
+        out += safe[0];
+        i += safe[0].length;
+        continue;
+      }
+      CSI_OR_ESC.lastIndex = i;
+      i += CSI_OR_ESC.exec(line)?.[0].length || 1;
+      continue;
+    }
+    if (code === 0x09) out += " ";
+    else if (code >= 0x20 && (code < 0x7f || code > 0x9f)) out += line[i];
+    i++;
+  }
+  return out;
+}
+
+// Pi-tui's image lines (kitty graphics, iTerm2 inline images); older supported Pis do not
+// export its isImageLine.
+const IMAGE_LINE = /\x1b_G|\x1b\]1337;File=/;
+
+/** terminalSafe for a component's lines, leaving pi-tui's own image lines whole. */
+export function terminalSafeLines(lines: string[]): string[] {
+  return lines.map((line) => (IMAGE_LINE.test(line) ? line : terminalSafe(line)));
+}

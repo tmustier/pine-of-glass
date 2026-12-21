@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.1 (2026-12-21)
+
+- Traceline rows no longer pass escape sequences from session text to the terminal. A
+  tool argument or result could carry one, for example a path that set the window title
+  or output that cleared the screen, and a trace row, a row Pi draws itself and the peek
+  pager all printed it. Rows now keep only colour and links.
+
 ## 0.21.0 (2026-12-21)
 
 - Traceline has a public renderer, `extensions/pi-traceline/render.ts`:

@@ -101,3 +101,15 @@ test("a script's ledger of calls stays folded under its row", () => {
   assert.equal(rows[0]!.length, 1);
   assert.match(rows[0]![0]!, /codemode 3 calls/);
 });
+
+test("rows drawn from session text carry no escape but colour and links", () => {
+  const title = "\x1b]0;retitled\x07";
+  const calls: TraceCall[] = [
+    { id: "1", name: "read", args: { path: `/work/app/notes${title}.md` }, result: text("x") },
+    { id: "2", name: "bash", args: { command: `echo \x9b2J hi ${title}\x07` }, result: text(`out${title}`) },
+    { id: "3", name: "custom_tool", args: { query: `q${title}` }, result: text("ok") },
+  ];
+  const rows = renderTraceRows(calls, 100, options).flat();
+  assert.match(rows.map(stripAnsi).join("\n"), /read \S*notes\.md\n.*echo 2J hi/);
+  for (const line of rows) assert.doesNotMatch(line, /\x1b(?!\[[0-9;:]*m|\]8;)|[\x00-\x1a\x1c-\x1f\x7f-\x9f]/, JSON.stringify(line));
+});

@@ -21,6 +21,7 @@ import {
   type KeyId,
   type TUI,
 } from "@earendil-works/pi-tui";
+import { terminalSafe } from "../_lib/ansi.ts";
 import { isJsonObject } from "../_lib/boundary.ts";
 import { ELLIPSIS, SEP, ink } from "../_lib/style.ts";
 import { applyDigit, setSelected, togglePin, type DrillState } from "./drill.ts";
@@ -209,7 +210,7 @@ export class DrillPager implements Component {
         }
         if (lines.length === before) lines.push(fit(`${SECTION_INDENT}${ink(theme, "dim", "(empty result)")}`));
       });
-      body = { lines, images };
+      body = { lines: lines.map(terminalSafe), images }; // images are drawn apart, never filtered
       this.cache = streaming ? undefined : { row, result: row.result, width, viewport, body };
     }
     this.scroll = Math.min(this.scroll, Math.max(0, body.lines.length - viewport));
