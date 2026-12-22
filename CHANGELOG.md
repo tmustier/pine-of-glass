@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.3 (2026-12-22)
+
+- Cachemire's compaction warning works for Claude Code models. Their calls skip Pi's
+  request hook, so Cachemire could not place replies on the session path: after a reload
+  or resume the warning stayed up through later replies, and in a fresh session it never
+  showed. It now shows after a compaction and clears at the next billed reply.
+
 ## 0.21.2 (2026-12-21)
 
 - A resumed session's first frame is the trace. Pi draws a resumed transcript just after

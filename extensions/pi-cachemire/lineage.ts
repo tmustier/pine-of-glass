@@ -1,6 +1,6 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { findBranchBaseline } from "./lineage-persistence.ts";
-export { findBranchBaseline, hydrateLineageResponseIds, requestLeafFor, restoreLineageSnapshots } from "./lineage-persistence.ts";
+export { currentRequestLeaf, findBranchBaseline, hydrateLineageResponseIds, restoreLineageSnapshots } from "./lineage-persistence.ts";
 import type { CacheBaseline } from "./ledger.ts";
 import type {
   CacheLineageSnapshot,

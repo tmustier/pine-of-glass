@@ -6,10 +6,10 @@ import piCachemire from "../../extensions/pi-cachemire/index.ts";
 import { hostExtension, IsolatedProject, type HostedExtension } from "../harness/extension-host.ts";
 import { ANTHROPIC, billed, payload } from "./event-fixtures.ts";
 
-function installModel(session: HostedExtension["session"]) {
+function installModel(session: HostedExtension["session"], requestHook = true) {
   let calls = 0;
   session.agent.streamFunction = async (model, context, options) => {
-    await options?.onPayload?.(payload(context.messages.map((m) => JSON.stringify(m))), model);
+    if (requestHook) await options?.onPayload?.(payload(context.messages.map((m) => JSON.stringify(m))), model);
     const message = calls === 0
       ? billed(ANTHROPIC, 100, 0, 10_000)
       : billed(ANTHROPIC, 100, 10_000 + 100 * calls);
@@ -21,7 +21,7 @@ function installModel(session: HostedExtension["session"]) {
   };
 }
 
-async function setup(cancel: boolean) {
+async function setup(cancel: boolean, requestHook = true) {
   const project = new IsolatedProject();
   project.writeProjectConfig("settings", { compaction: { enabled: false, keepRecentTokens: 1 } });
   project.writeUserConfig("auth", { anthropic: { type: "api_key", key: "fixture-never-sent" } });
@@ -40,7 +40,7 @@ async function setup(cancel: boolean) {
     pi.on("session_compact_failed", (event) => { events.push(event.type); });
   };
   const host = await hostExtension([piCachemire, fixture], { project, model: ANTHROPIC, reason: "new" });
-  installModel(host.session);
+  installModel(host.session, requestHook);
   await host.session.prompt("Remember this older conversation. ".repeat(20));
   return { ...host, project, events };
 }
@@ -109,3 +109,20 @@ test("moving to a branch from before the compaction clears the warning", async (
     host.project.dispose();
   }
 });
+
+// Claude Code calls never reach before_provider_request.
+for (const reloadFirst of [false, true]) {
+  test(`without a request hook, the warning lasts until the next billed call${reloadFirst ? " after a reload" : ""}`, async () => {
+    const host = await setup(false, false);
+    try {
+      if (reloadFirst) await host.session.reload();
+      await host.session.compact();
+      assert.match(host.ui.widgetLines("pi-cachemire")!.join("\n"), /cache stale after compaction/);
+      await host.session.prompt("Continue after compaction.");
+      assert.doesNotMatch(host.ui.widgetLines("pi-cachemire")!.join("\n"), /compaction/);
+    } finally {
+      await host.dispose();
+      host.project.dispose();
+    }
+  });
+}
