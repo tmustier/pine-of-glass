@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { PromptCacheLookup } from "./prompt-cache.ts";
 import { confirmedWindow, retentionForModel } from "./retention.ts";
 import { hasBilledUsage } from "../_lib/usage.ts";
@@ -13,7 +13,7 @@ export function sessionEntryAt(entry: SessionEntry): number {
   return at;
 }
 
-export function requestLeafFor(
+function requestLeafFor(
   entriesById: ReadonlyMap<string, SessionEntry>,
   leafId: string | null,
 ): string | null {
@@ -24,6 +24,12 @@ export function requestLeafFor(
     current = entry.parentId;
   }
   return current;
+}
+
+/** The entry the current request answers. Still right at message_end, because Pi saves the
+ * reply after that event; Claude Code calls, which skip the request hook, rely on it. */
+export function currentRequestLeaf(sessionManager: ExtensionContext["sessionManager"]): string | null {
+  return requestLeafFor(new Map(sessionManager.getEntries().map((entry) => [entry.id, entry])), sessionManager.getLeafId());
 }
 
 function snapshotsFromEntries(

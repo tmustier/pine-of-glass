@@ -25,7 +25,7 @@ import {
   findBranchBaseline,
   hydrateLineageResponseIds,
   pathContainsCompaction,
-  requestLeafFor,
+  currentRequestLeaf,
   resolveCacheLineage,
   restoreLineageSnapshots,
 } from "./lineage.ts";
@@ -274,7 +274,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
       return {
         fingerprint: sent.fingerprint,
         cause: sent.cause,
-        requestLeafId: requestLeafFor(new Map(sent.entries.map((entry) => [entry.id, entry])), ctx.sessionManager.getLeafId()),
+        requestLeafId: currentRequestLeaf(ctx.sessionManager),
         requestAt,
         retention: sent.retention,
       };
@@ -434,7 +434,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
     s.records.push(record);
     s.baseline = baseline;
     s.lineages.push({
-      requestLeafId: pending?.requestLeafId ?? null,
+      requestLeafId: pending ? pending.requestLeafId : currentRequestLeaf(ctx.sessionManager),
       responseAt: message.timestamp,
       requestAt,
       responseStartAt: ended?.respondedAt,
