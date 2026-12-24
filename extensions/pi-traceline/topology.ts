@@ -45,6 +45,7 @@ type Index = {
  */
 export class TraceTopology {
   private indexes = new WeakMap<ContainerLike, Index>();
+  private preparing = new WeakSet<ContainerLike>();
   private cache: TraceRenderCache;
   constructor(cache: TraceRenderCache) { this.cache = cache; }
 
@@ -55,16 +56,22 @@ export class TraceTopology {
 
   prepare(chat: ContainerLike): Index {
     const old = this.indexes.get(chat);
+    // pi-bolt's TranscriptContainer renders pending rows inside its `children`
+    // getter, which re-enters row rendering and this method. Return the last
+    // built index on re-entry instead of recursing.
+    if (this.preparing.has(chat)) return old ?? emptyIndex();
     if (old && !old.dirty && old.source === chat.children && old.length === chat.children.length) return old;
-    const next: Index = { source: chat.children, length: chat.children.length, dirty: false,
+    this.preparing.add(chat);
+    const children = chat.children;
+    const next: Index = { source: children, length: children.length, dirty: false,
       positions: new Map(), blocks: new Map(), steps: new Map(), bashLinks: new Map() };
     const groups: ToolRowLike[][] = [];
     let block: ToolRowLike[] = [];
     const byId = new Map<string, ToolRowLike>();
     const assistants: AssistantRowLike[] = [];
     let previousBash: ToolRowLike | undefined;
-    for (let i = 0; i < chat.children.length; i++) {
-      const row = chat.children[i];
+    for (let i = 0; i < children.length; i++) {
+      const row = children[i];
       next.positions.set(row, i);
       if (isToolRow(row)) {
         const previousLink = old?.bashLinks.get(row);
@@ -111,6 +118,7 @@ export class TraceTopology {
         if (!retained.has(token)) this.cache.dirty(token);
       }
     }
+    this.preparing.delete(chat);
     this.indexes.set(chat, next);
     return next;
   }
@@ -136,4 +144,8 @@ export class TraceTopology {
 
 function equalRows(a: ToolRowLike[], b: ToolRowLike[]): boolean {
   return a.length === b.length && a.every((row, index) => row === b[index]);
+}
+
+function emptyIndex(): Index {
+  return { source: [], length: 0, dirty: false, positions: new Map(), blocks: new Map(), steps: new Map(), bashLinks: new Map() };
 }

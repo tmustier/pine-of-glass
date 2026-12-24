@@ -91,10 +91,22 @@ function chatChildren(): unknown[] | undefined {
 // --- reasoning-visibility = source of truth for tool collapse -------------------------
 
 // Follow Pi's live reasoning state; use native rendering until an assistant exists.
+// `chat.children` is not side-effect free everywhere: pi-bolt's TranscriptContainer
+// renders its pending entries inside the getter, which re-enters row rendering and
+// this function. Return the last resolved value on re-entry instead of recursing.
+let thinkingHiddenDepth = 0;
+let lastThinkingHidden = false;
 function thinkingHidden(): boolean {
-  chatChildren();
-  const chat = g.__tracelineChat;
-  return chat ? topology.prepare(chat).lastAssistant?.hideThinkingBlock ?? false : false;
+  if (thinkingHiddenDepth > 0) return lastThinkingHidden;
+  thinkingHiddenDepth++;
+  try {
+    chatChildren();
+    const chat = g.__tracelineChat;
+    lastThinkingHidden = chat ? topology.prepare(chat).lastAssistant?.hideThinkingBlock ?? false : false;
+    return lastThinkingHidden;
+  } finally {
+    thinkingHiddenDepth--;
+  }
 }
 
 // The live transcript's rows: Pi's chat, its theme, and the cache its renders collect into.
