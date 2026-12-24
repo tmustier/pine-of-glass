@@ -1,6 +1,6 @@
 import type { AssistantRowDataLike, AssistantRowPrototypeLike, ContainerLike, ToolRowDataLike } from "../_lib/chat.ts";
 import type { TraceRenderCache } from "./render-cache.ts";
-import { isEmptyConnector, isCollapsedThinkingRow } from "./topology.ts";
+import { chatChildrenOf, isEmptyConnector, isCollapsedThinkingRow } from "./topology.ts";
 
 const objectKeys = new WeakMap<object, number>();
 let nextObjectKey = 1;
@@ -58,7 +58,7 @@ export function installContainerCacheHooks(
   if (typeof chat.clear === "function") {
     const original = chat.clear.bind(chat);
     chat.clear = () => {
-      for (const child of chat.children) cache.dirty(child);
+      for (const child of chatChildrenOf(chat) ?? []) cache.dirty(child);
       const result = original(); binding.changed(); return result;
     };
   }

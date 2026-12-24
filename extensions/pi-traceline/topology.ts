@@ -45,6 +45,7 @@ type Index = {
  */
 export class TraceTopology {
   private indexes = new WeakMap<ContainerLike, Index>();
+  private preparing = new WeakSet<ContainerLike>();
   private cache: TraceRenderCache;
   constructor(cache: TraceRenderCache) { this.cache = cache; }
 
@@ -55,16 +56,22 @@ export class TraceTopology {
 
   prepare(chat: ContainerLike): Index {
     const old = this.indexes.get(chat);
-    if (old && !old.dirty && old.source === chat.children && old.length === chat.children.length) return old;
-    const next: Index = { source: chat.children, length: chat.children.length, dirty: false,
+    // pi-bolt's TranscriptContainer renders pending rows inside its `children`
+    // getter, which re-enters row rendering and this method. Return the last
+    // built index on re-entry instead of recursing.
+    if (this.preparing.has(chat)) return old ?? emptyIndex();
+    const children = chatChildrenOf(chat) ?? [];
+    if (old && !old.dirty && old.source === children && old.length === children.length) return old;
+    this.preparing.add(chat);
+    const next: Index = { source: children, length: children.length, dirty: false,
       positions: new Map(), blocks: new Map(), steps: new Map(), bashLinks: new Map() };
     const groups: ToolRowLike[][] = [];
     let block: ToolRowLike[] = [];
     const byId = new Map<string, ToolRowLike>();
     const assistants: AssistantRowLike[] = [];
     let previousBash: ToolRowLike | undefined;
-    for (let i = 0; i < chat.children.length; i++) {
-      const row = chat.children[i];
+    for (let i = 0; i < children.length; i++) {
+      const row = children[i];
       next.positions.set(row, i);
       if (isToolRow(row)) {
         const previousLink = old?.bashLinks.get(row);
@@ -111,6 +118,7 @@ export class TraceTopology {
         if (!retained.has(token)) this.cache.dirty(token);
       }
     }
+    this.preparing.delete(chat);
     this.indexes.set(chat, next);
     return next;
   }
@@ -136,4 +144,72 @@ export class TraceTopology {
 
 function equalRows(a: ToolRowLike[], b: ToolRowLike[]): boolean {
   return a.length === b.length && a.every((row, index) => row === b[index]);
+}
+
+function emptyIndex(): Index {
+  return { source: [], length: 0, dirty: false, positions: new Map(), blocks: new Map(), steps: new Map(), bashLinks: new Map() };
+}
+
+// pi-bolt's TranscriptContainer renders its pending rows inside the `children` getter, so a
+// read of `.children` while a row renders re-enters row rendering and the reader, recursing
+// until the stack overflows. Every read of a transcript container's children goes through
+// here: on re-entry the last snapshot answers instead of calling the getter again.
+let childReadDepth = 0;
+let childSnapshots = new WeakMap<object, unknown[]>();
+
+export function chatChildrenOf(chat: { children: unknown[] } | undefined): unknown[] | undefined {
+  if (!chat) return undefined;
+  if (childReadDepth > 0) return childSnapshots.get(chat);
+  childReadDepth++;
+  try {
+    const children = chat.children;
+    childSnapshots.set(chat, children);
+    return children;
+  } finally {
+    childReadDepth--;
+  }
+}
+
+/** Drops the snapshots when the container is forgotten, so its reads start over. */
+export function resetChatChildren(): void {
+  childSnapshots = new WeakMap();
+}
+
+// Discovery walks the transcript tree by reading `.children`, which on pi-bolt renders
+// pending rows: such a render re-enters discovery. While one discovery runs, a re-entrant
+// call takes the last resolved snapshot instead of walking the tree again.
+let discoveryDepth = 0;
+let lastDiscovered: unknown[] | undefined;
+export function guardedChatChildren(load: () => unknown[] | undefined): unknown[] | undefined {
+  if (discoveryDepth > 0) return lastDiscovered;
+  discoveryDepth++;
+  try {
+    lastDiscovered = load();
+    return lastDiscovered;
+  } finally {
+    discoveryDepth--;
+  }
+}
+
+// Follow Pi's live reasoning state; use native rendering until an assistant exists.
+// A render re-entered from a `children` getter keeps the last resolved answer.
+export function createThinkingVisibility(
+  discover: () => void,
+  chatOf: () => ContainerLike | undefined,
+  topology: TraceTopology,
+): () => boolean {
+  let depth = 0;
+  let last = false;
+  return () => {
+    if (depth > 0) return last;
+    depth++;
+    try {
+      discover();
+      const chat = chatOf();
+      last = chat ? topology.prepare(chat).lastAssistant?.hideThinkingBlock ?? false : false;
+      return last;
+    } finally {
+      depth--;
+    }
+  };
 }

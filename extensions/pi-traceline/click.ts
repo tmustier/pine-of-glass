@@ -26,7 +26,7 @@ interface TraceLayout extends RowLayout {
 export interface TraceMouseHost {
   bulletColumn: number;
   isCompact: (row: ToolRowLike) => boolean;
-  renderTrace: (row: ToolRowLike, width: number) => TraceLayout;
+  renderTrace: (row: ToolRowLike, width: number) => TraceLayout | undefined;
   decorateNative: (row: ToolRowLike, lines: string[]) => string[];
   viewChanged: (rows: ToolRowLike[]) => void;
 }
