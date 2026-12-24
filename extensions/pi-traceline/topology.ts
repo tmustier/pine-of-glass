@@ -174,3 +174,42 @@ export function chatChildrenOf(chat: { children: unknown[] } | undefined): unkno
 export function resetChatChildren(): void {
   childSnapshots = new WeakMap();
 }
+
+// Discovery walks the transcript tree by reading `.children`, which on pi-bolt renders
+// pending rows: such a render re-enters discovery. While one discovery runs, a re-entrant
+// call takes the last resolved snapshot instead of walking the tree again.
+let discoveryDepth = 0;
+let lastDiscovered: unknown[] | undefined;
+export function guardedChatChildren(load: () => unknown[] | undefined): unknown[] | undefined {
+  if (discoveryDepth > 0) return lastDiscovered;
+  discoveryDepth++;
+  try {
+    lastDiscovered = load();
+    return lastDiscovered;
+  } finally {
+    discoveryDepth--;
+  }
+}
+
+// Follow Pi's live reasoning state; use native rendering until an assistant exists.
+// A render re-entered from a `children` getter keeps the last resolved answer.
+export function createThinkingVisibility(
+  discover: () => void,
+  chatOf: () => ContainerLike | undefined,
+  topology: TraceTopology,
+): () => boolean {
+  let depth = 0;
+  let last = false;
+  return () => {
+    if (depth > 0) return last;
+    depth++;
+    try {
+      discover();
+      const chat = chatOf();
+      last = chat ? topology.prepare(chat).lastAssistant?.hideThinkingBlock ?? false : false;
+      return last;
+    } finally {
+      depth--;
+    }
+  };
+}

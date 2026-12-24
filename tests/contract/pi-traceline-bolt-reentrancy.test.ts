@@ -104,3 +104,11 @@ test("componentLocation survives a container whose children render on read", () 
   assert.doesNotThrow(() => trace.renderTraceRow(row, 80));
 });
 
+// While the transcript is still being discovered, its getter renders pending rows: those
+// renders have no chat yet and must fall back to Pi's own row.
+test("a row rendering before the transcript is discovered keeps Pi's own render", () => {
+  trace.setTracelineChat(undefined);
+  const row = makeRow("/tmp/f.ts");
+  assert.doesNotThrow(() => row.render(80));
+});
+

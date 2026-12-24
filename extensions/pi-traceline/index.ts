@@ -38,7 +38,9 @@ import { patchPiRowClasses } from "./row-classes.ts";
 import { installVocabulary } from "./vocabulary-layers.ts";
 import { installSummaries } from "./summaries.ts";
 import { TraceRenderCache } from "./render-cache.ts";
-import { TraceTopology, chatChildrenOf, isExpandedToolRow, resetChatChildren } from "./topology.ts";
+import {
+  TraceTopology, chatChildrenOf, createThinkingVisibility, guardedChatChildren, isExpandedToolRow, resetChatChildren,
+} from "./topology.ts";
 import {
   captureWriteCallSnapshot,
   clearWriteCallSnapshots,
@@ -80,34 +82,15 @@ function currentTheme(): Theme | undefined {
 // and is shared across the extension family.
 
 function chatChildren(): unknown[] | undefined {
-  let chat = g.__tracelineChat;
-  if (!chat) {
-    chat = g.__tracelineTui ? findChatContainer(g.__tracelineTui) : undefined;
-    g.__tracelineChat = chat;
-  }
-  return chatChildrenOf(chat);
+  return guardedChatChildren(() => {
+    const chat = g.__tracelineChat ??= g.__tracelineTui ? findChatContainer(g.__tracelineTui) : undefined;
+    return chatChildrenOf(chat);
+  });
 }
 
 // --- reasoning-visibility = source of truth for tool collapse -------------------------
 
-// Follow Pi's live reasoning state; use native rendering until an assistant exists.
-// `chat.children` is not side-effect free everywhere: pi-bolt's TranscriptContainer
-// renders its pending entries inside the getter, which re-enters row rendering and
-// this function. Return the last resolved value on re-entry instead of recursing.
-let thinkingHiddenDepth = 0;
-let lastThinkingHidden = false;
-function thinkingHidden(): boolean {
-  if (thinkingHiddenDepth > 0) return lastThinkingHidden;
-  thinkingHiddenDepth++;
-  try {
-    chatChildren();
-    const chat = g.__tracelineChat;
-    lastThinkingHidden = chat ? topology.prepare(chat).lastAssistant?.hideThinkingBlock ?? false : false;
-    return lastThinkingHidden;
-  } finally {
-    thinkingHiddenDepth--;
-  }
-}
+const thinkingHidden = createThinkingVisibility(chatChildren, () => g.__tracelineChat, topology);
 
 // The live transcript's rows: Pi's chat, its theme, and the cache its renders collect into.
 const live = createTraceRows({
@@ -171,7 +154,9 @@ function patchToolRowPrototype(proto: TraceMousePrototype): void {
     bulletColumn: TOOL_PREFIX_VISIBLE_WIDTH - TOOL_AFTER_BULLET.length - 1,
     isCompact: (row) => thinkingHidden() && row.expanded !== true,
     renderTrace(row, width) {
-      const chat = g.__tracelineChat!;
+      const chat = g.__tracelineChat;
+      // Re-entrant render before the transcript is resolved: keep Pi's own row.
+      if (!chat) return undefined;
       installContainerCacheHooks(renderCache, chat, topologyChanged, adoptNoticeRow);
       topology.prepare(chat);
       const key = `${width}:${objectCacheKey(chat)}:${objectCacheKey(currentTheme())}:${drillRenderKey(row)}:${revealRenderKey()}`;
