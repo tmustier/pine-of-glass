@@ -56,7 +56,7 @@ import { gistFor } from "./summaries.ts";
 import { wrapReadCells } from "./read-fold.ts";
 import { TraceRenderCache } from "./render-cache.ts";
 import { adjacentReadGroups, combinedResultChars, groupedReadRun, groupedRepetitionRun, readPlan, repetitionPlan } from "./repetition-fold.ts";
-import { TraceTopology, isCompactNoticeRow, isEmptyConnector, isCollapsedThinkingRow, isExpandedToolRow } from "./topology.ts";
+import { TraceTopology, chatChildrenOf, isCompactNoticeRow, isEmptyConnector, isCollapsedThinkingRow, isExpandedToolRow } from "./topology.ts";
 import { mutationDiffStats as rawMutationDiffStats, type DiffStats } from "./write-diff.ts";
 import { captureCallLines } from "./call-capture.ts";
 import { summarizeCallLines } from "./call-summary.ts";
@@ -803,13 +803,13 @@ export function createTraceRows(surface: TraceSurface) {
     const chat = cache.active ? surface.chat() : undefined;
     if (chat) {
       const index = topology.prepare(chat).positions.get(comp);
-      if (index !== undefined) return { sibs: chat.children, index };
+      if (index !== undefined) return { sibs: chatChildrenOf(chat) ?? [], index };
     }
-    let sibs = surface.chat()?.children;
+    let sibs = chatChildrenOf(surface.chat());
     let index = Array.isArray(sibs) ? sibs.indexOf(comp) : -1;
     if (index === -1) {
       surface.forgetChat(); // stale container ref — re-find once
-      sibs = surface.chat()?.children;
+      sibs = chatChildrenOf(surface.chat());
       index = Array.isArray(sibs) ? sibs.indexOf(comp) : -1;
     }
     return Array.isArray(sibs) && index >= 0 ? { sibs, index } : undefined;

@@ -60,9 +60,9 @@ export class TraceTopology {
     // getter, which re-enters row rendering and this method. Return the last
     // built index on re-entry instead of recursing.
     if (this.preparing.has(chat)) return old ?? emptyIndex();
-    if (old && !old.dirty && old.source === chat.children && old.length === chat.children.length) return old;
+    const children = chatChildrenOf(chat) ?? [];
+    if (old && !old.dirty && old.source === children && old.length === children.length) return old;
     this.preparing.add(chat);
-    const children = chat.children;
     const next: Index = { source: children, length: children.length, dirty: false,
       positions: new Map(), blocks: new Map(), steps: new Map(), bashLinks: new Map() };
     const groups: ToolRowLike[][] = [];
@@ -148,4 +148,29 @@ function equalRows(a: ToolRowLike[], b: ToolRowLike[]): boolean {
 
 function emptyIndex(): Index {
   return { source: [], length: 0, dirty: false, positions: new Map(), blocks: new Map(), steps: new Map(), bashLinks: new Map() };
+}
+
+// pi-bolt's TranscriptContainer renders its pending rows inside the `children` getter, so a
+// read of `.children` while a row renders re-enters row rendering and the reader, recursing
+// until the stack overflows. Every read of a transcript container's children goes through
+// here: on re-entry the last snapshot answers instead of calling the getter again.
+let childReadDepth = 0;
+let childSnapshots = new WeakMap<object, unknown[]>();
+
+export function chatChildrenOf(chat: { children: unknown[] } | undefined): unknown[] | undefined {
+  if (!chat) return undefined;
+  if (childReadDepth > 0) return childSnapshots.get(chat);
+  childReadDepth++;
+  try {
+    const children = chat.children;
+    childSnapshots.set(chat, children);
+    return children;
+  } finally {
+    childReadDepth--;
+  }
+}
+
+/** Drops the snapshots when the container is forgotten, so its reads start over. */
+export function resetChatChildren(): void {
+  childSnapshots = new WeakMap();
 }

@@ -38,7 +38,7 @@ import { patchPiRowClasses } from "./row-classes.ts";
 import { installVocabulary } from "./vocabulary-layers.ts";
 import { installSummaries } from "./summaries.ts";
 import { TraceRenderCache } from "./render-cache.ts";
-import { TraceTopology, isExpandedToolRow } from "./topology.ts";
+import { TraceTopology, chatChildrenOf, isExpandedToolRow, resetChatChildren } from "./topology.ts";
 import {
   captureWriteCallSnapshot,
   clearWriteCallSnapshots,
@@ -85,7 +85,7 @@ function chatChildren(): unknown[] | undefined {
     chat = g.__tracelineTui ? findChatContainer(g.__tracelineTui) : undefined;
     g.__tracelineChat = chat;
   }
-  return chat?.children;
+  return chatChildrenOf(chat);
 }
 
 // --- reasoning-visibility = source of truth for tool collapse -------------------------
@@ -116,7 +116,7 @@ const live = createTraceRows({
     chatChildren();
     return g.__tracelineChat;
   },
-  forgetChat: () => { g.__tracelineChat = undefined; },
+  forgetChat: () => { g.__tracelineChat = undefined; resetChatChildren(); },
   cache: renderCache,
   topology,
   wrap: true,
