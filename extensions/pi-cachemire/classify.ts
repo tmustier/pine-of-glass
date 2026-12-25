@@ -10,6 +10,7 @@ import type {
   CacheWindow,
   CallCause,
   CallClassification,
+  Materiality,
   RequestFingerprint,
   UsageLike,
 } from "./types.ts";
@@ -54,6 +55,21 @@ export function expiryCause(window: CacheWindow | undefined, gapMs: number | und
 }
 const HIT_RATIO = 0.8;
 const MISS_RATIO = 0.2;
+
+/**
+ * Whether cached tokens that were not read back are worth a notice. A long prompt can read
+ * 80% of its expectation and still re-write tens of thousands of tokens, so the share alone
+ * cannot call that a hit. Priced at what the unread tokens cost over a read; pricing tiers
+ * are ignored, which only understates a loss.
+ */
+export function materialLoss(lostTokens: number, material: Materiality | undefined): boolean {
+  if (!material || lostTokens <= 0) return false;
+  if (lostTokens >= material.tokens) return true;
+  const { rates } = material;
+  if (!rates) return false;
+  const premium = (rates.cacheWrite || rates.input) - rates.cacheRead;
+  return (lostTokens * premium) / 1_000_000 >= material.usd;
+}
 
 // --- fingerprinting --------------------------------------------------------------------
 
@@ -105,7 +121,7 @@ export function fingerprintPayload(
     // These backends cache only through explicit markers, so messages after the last
     // marked one were never cached. Other backends Pi sends markers to may cache past them.
     let cachedMessageCount: number | undefined;
-    if (route?.provider === "anthropic" || route?.provider === "amazon-bedrock" ||
+    if (route?.provider === "anthropic" || route?.provider === "amazon-bedrock" || route?.provider === "claude-code" ||
       (route?.provider === "openrouter" && route.model.startsWith("anthropic/"))) {
       messages.forEach((message, index) => {
         const blocks = isJsonObject(message) && Array.isArray(message.content) ? message.content : [];
@@ -248,6 +264,8 @@ export interface ClassifyInput {
   modelSwitched?: boolean;
   compacted?: boolean;
   fingerprintCause?: CallCause;
+  /** When a shortfall within the hit share still counts as a loss. Absent: the share decides alone. */
+  material?: Materiality;
 }
 
 export function classifyCall(args: ClassifyInput): CallClassification {
@@ -261,7 +279,12 @@ export function classifyCall(args: ClassifyInput): CallClassification {
     ? args.usage.input + args.usage.cacheRead + args.usage.cacheWrite
     : args.expectedRead;
   const ratio = expected > 0 ? args.usage.cacheRead / expected : 0;
-  if (ratio >= HIT_RATIO) return { kind: "hit" };
+  // After a model switch the expectation is this call's own prompt, so what was not read
+  // is new content as well as lost cache; the share decides alone.
+  const mostlyRead = ratio >= HIT_RATIO;
+  if (mostlyRead && (args.modelSwitched || !materialLoss(expected - args.usage.cacheRead, args.material))) {
+    return { kind: "hit" };
+  }
 
   let cause: CallCause;
   const idleCause = expiryCause(args.window, args.gapMs);
@@ -283,5 +306,6 @@ export function classifyCall(args: ClassifyInput): CallClassification {
   } else {
     cause = { kind: "unknown", detail: "unknown (provider did not expose why)" };
   }
+  if (mostlyRead) return { kind: "partial", cause, shortfall: true };
   return { kind: ratio <= MISS_RATIO ? "miss" : "partial", cause };
 }

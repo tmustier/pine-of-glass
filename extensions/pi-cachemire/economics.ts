@@ -6,7 +6,25 @@
 
 import { expiryCause } from "./classify.ts";
 import type { SwitchForecast } from "./forecast.ts";
-import type { BreakPrediction, CacheWindow, CallCause, CallRecord, ModelRates, UsageLike } from "./types.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { MaterialityLookup } from "./ledger.ts";
+import type { BreakPrediction, CacheWindow, CachemireConfig, CallCause, CallRecord, ModelRates, UsageLike } from "./types.ts";
+
+/** The configured warning thresholds, priced at each route's own rates. */
+export function materialFor(config: CachemireConfig, ctx: Pick<ExtensionContext, "modelRegistry">): MaterialityLookup {
+  return ({ provider, model }) => ({
+    tokens: config.missWarnTokens,
+    usd: config.missWarnUsd,
+    rates: provider !== undefined && model !== undefined ? ctx.modelRegistry.find(provider, model)?.cost : undefined,
+  });
+}
+
+/** Whether a break that no send-time notice predicted earns one now that it is billed. */
+export function worthWarning(record: CallRecord, config: CachemireConfig): boolean {
+  // A shortfall is booked as a break only once it is material.
+  return record.classification.shortfall === true ||
+    (record.costUsd ?? 0) >= config.missWarnUsd || record.rewroteTokens >= config.missWarnTokens;
+}
 
 export function predictBreak(args: {
   isFirst: boolean;

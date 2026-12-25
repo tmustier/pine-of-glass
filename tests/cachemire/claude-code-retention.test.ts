@@ -6,8 +6,9 @@ import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import piCachemire from "../../extensions/pi-cachemire/index.ts";
 import { hostExtension, IsolatedProject } from "../harness/extension-host.ts";
 
-// pi-claude-code hands the request to the Claude Code CLI, so before_provider_request never
-// fires; only context and message_end reach Cachemire.
+// Upstream pi-claude-code hands the request to the Claude Code CLI, so before_provider_request
+// never fires; only context and message_end reach Cachemire. The fork Vibes installs gives Pi
+// the request it sends to Anthropic, as Pi's own providers do.
 const model: Model<"claude-code-stream-json"> = {
   id: "claude-opus-5-5", name: "Claude Opus", api: "claude-code-stream-json", provider: "claude-code",
   baseUrl: "https://api.anthropic.com", reasoning: true, input: ["text"],
@@ -75,6 +76,97 @@ test("a Claude Code model that declares a 5-minute prompt cache runs a 5-minute 
     assert.match(clock(), /cache expires in 5s/);
     mock.timers.tick(6_000);
     assert.match(clock(), /cache stale · TTL expired/);
+  } finally {
+    mock.timers.reset();
+    await host.dispose();
+    project.dispose();
+  }
+});
+
+/** A request as the pi-claude-code fork hands it to Pi: Anthropic's wire, 1-hour markers. */
+function claudeCodeRequest(history: Array<{ role: string; content: unknown[] }>, ttl: "1h" | "5m" = "1h") {
+  const marker = { type: "ephemeral", ...(ttl === "1h" ? { ttl } : {}) };
+  const messages = structuredClone(history);
+  const last = messages.at(-1)!.content;
+  last[last.length - 1] = { ...(last.at(-1) as object), cache_control: marker };
+  return {
+    model: "claude-opus-5-5",
+    system: [{ type: "text", text: "fixture", cache_control: marker }],
+    tools: [{ name: "mcp__pi__read", input_schema: { type: "object" }, cache_control: marker }],
+    thinking: { type: "adaptive" },
+    output_config: { effort: "high" },
+    messages,
+  };
+}
+
+test("a Claude Code request that reaches Pi names a restart that dropped its thinking, before the reply", async () => {
+  const project = new IsolatedProject();
+  const host = await hostExtension(piCachemire, { project, model });
+  const runner = host.session.extensionRunner;
+  const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] as unknown[] });
+  const reply = { role: "assistant", content: [{ type: "thinking", thinking: "plan", signature: "sig" }, { type: "text", text: "answer" }] };
+  const send = async (request: unknown, message: AssistantMessage) => {
+    await runner.emitContext([]);
+    await runner.emitBeforeProviderRequest(request);
+    await runner.emitMessageEnd({ type: "message_end", message });
+  };
+  try {
+    await send(claudeCodeRequest([user("one")]), billed(Date.now(), 0, 100_000));
+    // The next turn from the running process: history only grows, and the cache holds.
+    await send(claudeCodeRequest([user("one"), reply, user("two")]), billed(Date.now(), 100_002, 500));
+    assert.deepEqual(host.ui.notifications, []);
+
+    // A restarted process replays the history without the reply's thinking.
+    const replayed = { role: "assistant", content: [{ type: "text", text: "answer" }] };
+    await runner.emitContext([]);
+    await runner.emitBeforeProviderRequest(claudeCodeRequest([user("one"), replayed, user("two"), replayed, user("three")]));
+    assert.equal(host.ui.notifications.length, 1);
+    assert.match(host.ui.notifications[0]!, /cache breaking .* cause: history rewritten at message 2 of 3/);
+  } finally {
+    await host.dispose();
+    project.dispose();
+  }
+});
+
+test("a note Claude Code moves to the end of each request is not a history rewrite", async () => {
+  const project = new IsolatedProject();
+  const host = await hostExtension(piCachemire, { project, model });
+  const runner = host.session.extensionRunner;
+  const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] as unknown[] });
+  const reply = { role: "assistant", content: [{ type: "text", text: "answer" }] };
+  const date = { role: "system", content: [{ type: "text", text: "Today's date is 2026-12-26." }] };
+  try {
+    // The note follows the last cache marker, so it was never part of the cached prefix.
+    const first = claudeCodeRequest([user("one")]);
+    first.messages.push(date);
+    await runner.emitContext([]);
+    await runner.emitBeforeProviderRequest(first);
+    await runner.emitMessageEnd({ type: "message_end", message: billed(Date.now(), 0, 100_000) });
+
+    const second = claudeCodeRequest([user("one"), reply, user("two")]);
+    second.messages.push(date);
+    await runner.emitContext([]);
+    await runner.emitBeforeProviderRequest(second);
+    assert.deepEqual(host.ui.notifications, []);
+  } finally {
+    await host.dispose();
+    project.dispose();
+  }
+});
+
+test("a Claude Code request's own markers set the clock, whatever the model declares", async () => {
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const project = new IsolatedProject();
+  const host = await hostExtension(piCachemire, { project, model });
+  const runner = host.session.extensionRunner;
+  const clock = () => host.ui.widgetLines("pi-cachemire")?.join("\n") ?? "";
+  try {
+    // 5-minute markers on a model that declares nothing, which alone would mean 1 hour.
+    await runner.emitContext([]);
+    await runner.emitBeforeProviderRequest(claudeCodeRequest([{ role: "user", content: [{ type: "text", text: "one" }] }], "5m"));
+    await runner.emitMessageEnd({ type: "message_end", message: billed(Date.now(), 0, 100_000) });
+    mock.timers.tick(5 * 60_000 + 5_000);
+    assert.match(clock(), /cache expires in 5s/);
   } finally {
     mock.timers.reset();
     await host.dispose();

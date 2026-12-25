@@ -17,7 +17,7 @@ import {
   withinWarmPromise,
 } from "./classify.ts";
 import { UNKNOWN_WINDOW } from "./clock.ts";
-import { predictBreak, rewriteCostUsd, uncachedCostUsd } from "./economics.ts";
+import { materialFor, predictBreak, rewriteCostUsd, uncachedCostUsd, worthWarning } from "./economics.ts";
 import { activeToolDefinitions, computeSwitchForecast, type SwitchForecast } from "./forecast.ts";
 import { bookCall, restoreBranchRecords, routeChanged } from "./ledger.ts";
 import {
@@ -129,7 +129,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
 
   /** Pi saves warm refreshes without telling extensions, so every update reads them first. */
   const updateWidget = (s: CachemireState, ctx: ExtensionContext, now = Date.now()) => {
-    syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx));
+    syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx), materialFor(s.config, ctx));
     const { baseline } = s;
     const inFlight = s.requests.inFlight;
     const d = drift(s, ctx);
@@ -212,7 +212,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
     s.config = config;
     const entries = ctx.sessionManager.getEntries();
     const leafId = ctx.sessionManager.getLeafId();
-    s.records = restoreBranchRecords(ctx.sessionManager.getBranch());
+    s.records = restoreBranchRecords(ctx.sessionManager.getBranch(), materialFor(config, ctx));
     s.seenWarmEntryIds = new Set(entries.filter(isWarmUsageEntry).map((entry) => entry.id));
     s.lineages = restoreLineageSnapshots(entries, event.reason === "reload" ? s.lineages : undefined, promptCacheLookup(ctx));
     const snapshot = findBranchBaseline(entries, leafId, s.lineages);
@@ -256,7 +256,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
   pi.on("context", async (_event, ctx) => {
     const s = states.get(ctx);
     if (!s) return;
-    syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx));
+    syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx), materialFor(s.config, ctx));
     s.requests.arm();
   });
 
@@ -414,6 +414,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
       compacted: d.compacted,
       fingerprintCause: pending?.cause,
       thinkingLevel,
+      material: materialFor(s.config, ctx)({ provider: message.provider, model: message.model }),
       uncachedUsd: uncachedCostUsd(usage, ctx.model?.cost),
     });
     // The billed verdict on an effort change, whatever the payload looked like at
@@ -462,10 +463,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
       resolveNotice(s, pending, broke
         ? econLine(s, "warning", renderMissLine(record))
         : econLine(s, "success", renderHeldLine(record)));
-    } else if (
-      s.config.missWarnings && broke &&
-      ((record.costUsd ?? 0) >= s.config.missWarnUsd || record.rewroteTokens >= s.config.missWarnTokens)
-    ) {
+    } else if (s.config.missWarnings && broke && worthWarning(record, s.config)) {
       // Append an unpredicted break once provider usage proves it.
       appendChatLine(s, econLine(s, "warning", renderMissLine(record)));
     } else if (s.config.missWarnings && d.thinkingChanged && thinkingChange?.held) {

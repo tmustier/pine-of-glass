@@ -11,7 +11,9 @@ export function promptTokens(usage: UsageLike): number {
 }
 
 export function renderRunSummary(run: RunAggregate, endedAt: number): string {
-  const promptTokens = run.input + run.cacheRead;
+  // Cache writes are prompt tokens that were not read from cache: without them a turn that
+  // re-wrote its whole history would still show as fully cached.
+  const promptTokens = run.input + run.cacheRead + run.cacheWrite;
   const cachedPct = promptTokens > 0 ? (run.cacheRead / promptTokens) * 100 : 0;
   const parts = [
     `turn: ${run.calls} ${run.calls === 1 ? "call" : "calls"}`,

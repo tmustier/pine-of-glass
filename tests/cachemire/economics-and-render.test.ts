@@ -160,18 +160,26 @@ test("run summary and miss lines read exactly as designed", () => {
   };
   assert.equal(
     renderRunSummary(run, 161_000),
-    "turn: 7 calls \u00b7 2m41s \u00b7 read 940.1k (99.6% cached) \u00b7 wrote 11.2k \u00b7 out 4.2k \u00b7 $0.092",
+    "turn: 7 calls \u00b7 2m41s \u00b7 read 940.1k (98.5% cached) \u00b7 wrote 11.2k \u00b7 out 4.2k \u00b7 $0.092",
   );
 
   // Singular call, near-total hit rate collapsing to a clean "100", M-units past a
   // million so a 59-call turn reads 9.1M, not 9062.9k.
   const bigTurn = {
-    startedAt: 0, calls: 1, input: 3_700, cacheRead: 9_062_900, cacheWrite: 222_900,
+    startedAt: 0, calls: 1, input: 300, cacheRead: 9_062_900, cacheWrite: 500,
     output: 103_500, costUsd: 17.03,
   };
   assert.equal(
     renderRunSummary(bigTurn, 1_777_000),
-    "turn: 1 call \u00b7 29m37s \u00b7 read 9.1M (100% cached) \u00b7 wrote 222.9k \u00b7 out 103.5k \u00b7 $17.03",
+    "turn: 1 call \u00b7 29m37s \u00b7 read 9.1M (100% cached) \u00b7 wrote 0.5k \u00b7 out 103.5k \u00b7 $17.03",
+  );
+
+  // Tokens written to the cache were not read from it: a turn that re-wrote a third of its
+  // prompt is two-thirds cached, however little ordinary input it sent.
+  const rewritten = { startedAt: 0, calls: 1, input: 2, cacheRead: 200_000, cacheWrite: 100_000, output: 300, costUsd: 0.9 };
+  assert.equal(
+    renderRunSummary(rewritten, 6_000),
+    "turn: 1 call \u00b7 6s \u00b7 read 200.0k (66.7% cached) \u00b7 wrote 100.0k \u00b7 out 0.3k \u00b7 $0.90",
   );
 
   const miss: CallRecord = {

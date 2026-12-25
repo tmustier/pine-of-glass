@@ -24,7 +24,7 @@ prefix. Cachemire does not call that target cache cold before seeing provider us
 | Route | Retention evidence | Cachemire behaviour | Evidence source |
 |---|---|---|---|
 | Direct Anthropic | live `cache_control`, or Pi's restored-session retention default | activate the observed or inferred TTL after a cache read or write; the entry expires 10s after its TTL | [Anthropic prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), [Cachemire Anthropic TTL boundary probe](https://github.com/tmustier/pine-of-glass/blob/main/docs/cache-anthropic-ttl-audit-2026-09-26.md), Installed Pi request builders and model records |
-| Claude Code subscription (pi-claude-code) | the model's `promptCache` lifetime for Pi's retention tier, else the route; no payload reaches Pi | after a cache read or write, activate the declared 5-minute or 1-hour TTL (1 hour when undeclared, unknown for any other lifetime), plus 10s grace | [pi-claude-code request rewriting](https://github.com/earendil-works/pi-claude-code/blob/d5b5e04/src/claude-cli.ts), [pi-claude-code fork model catalogue](https://github.com/tmustier/pi-claude-code/blob/89cd61f/src/model-catalog.ts), [Cachemire Anthropic TTL boundary probe](https://github.com/tmustier/pine-of-glass/blob/main/docs/cache-anthropic-ttl-audit-2026-09-26.md) |
+| Claude Code subscription (pi-claude-code) | live `cache_control` when the provider hands Pi its request; else the model's `promptCache` lifetime for Pi's retention tier, else the route | after a cache read or write, activate the observed TTL, or the declared 5-minute or 1-hour TTL (1 hour when undeclared, unknown for any other lifetime), plus 10s grace | [pi-claude-code request rewriting](https://github.com/earendil-works/pi-claude-code/blob/d5b5e04/src/claude-cli.ts), [pi-claude-code fork model catalogue](https://github.com/tmustier/pi-claude-code/blob/89cd61f/src/model-catalog.ts), [pi-claude-code fork request hook](https://github.com/tmustier/pi-claude-code/blob/354fcd1/src/claude-cli.ts), [Cachemire Anthropic TTL boundary probe](https://github.com/tmustier/pine-of-glass/blob/main/docs/cache-anthropic-ttl-audit-2026-09-26.md) |
 | OpenAI or OpenAI Codex, GPT-5.6+ or GPT-6 | documented `prompt_cache_options.ttl` default | after a cache read or write, use the 30m minimum; then show that the cache state is unknown | [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching), Installed Pi request builders and model records |
 | Direct official OpenAI API, GPT-5 below GPT-5.6 | outgoing payload contains `prompt_cache_retention: "24h"` | after a cache read, record a 24h maximum with no warmth claim before it | [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching), Installed Pi request builders and model records |
 | MiniMax M2.7, global and China routes | outgoing 5-minute `cache_control` on an M2.7 model | activate the 5-minute TTL after a cache read or write | [MiniMax Anthropic-compatible caching](https://platform.minimax.io/docs/api-reference/anthropic-api-compatible-cache.md), Installed Pi request builders and model records |
@@ -75,6 +75,20 @@ expectation. Past-tense wording shows exact actuals.
 
 Healthy caches stay quiet. Notices appear only above a materiality threshold. The
 default threshold is $0.05 or 20k re-written tokens.
+
+A call is a hit when it reads at least 80% of what the last call cached and what it did
+not read is under that threshold. The share alone is not enough: a 300k prompt can read
+83% of its cache and still re-write 50k tokens. That call is reported as partial, with
+the tokens lost. `missWarnUsd` and `missWarnTokens` set the threshold.
+
+The turn line's `% cached` is the share of the whole prompt read from cache. Tokens
+written to the cache count as prompt tokens that were not read from it, so a turn that
+re-wrote its history does not read as fully cached.
+
+Claude Code subscription models get named causes when the provider hands Pi its request.
+The [pi-claude-code fork](https://github.com/tmustier/pi-claude-code) that Vibes installs
+does; upstream pi-claude-code sends the request from the Claude Code CLI without showing
+it to Pi, and a break there is reported with cause unknown.
 
 Changing thinking effort on direct Anthropic Claude Fable 5.1 also stays quiet because
 the model preserves the cached prefix. GPT-6 Astra needs an append-only
@@ -133,7 +147,7 @@ miss. The notice names a thinking-level change only when the request fingerprint
 that cause.
 
 ```
-◍ turn: 7 calls · 2m41s · read 940.1k (99.6% cached) · wrote 11.2k · out 4.2k · $0.09
+◍ turn: 7 calls · 2m41s · read 940.1k (98.5% cached) · wrote 11.2k · out 4.2k · $0.09
 ```
 
 ![Cachemire /cache ledger table](../../docs/img/pi-cachemire-ledger.png)

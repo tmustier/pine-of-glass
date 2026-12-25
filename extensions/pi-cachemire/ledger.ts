@@ -4,7 +4,10 @@ import { classifyCall } from "./classify.ts";
 import { UNKNOWN_WINDOW } from "./clock.ts";
 import { sessionEntryAt } from "./lineage-persistence.ts";
 import { hasBilledUsage } from "../_lib/usage.ts";
-import type { CacheWindow, CallCause, CallRecord } from "./types.ts";
+import type { CacheWindow, CallCause, CallRecord, Materiality } from "./types.ts";
+
+/** The materiality thresholds for a route, priced at that route's rates. */
+export type MaterialityLookup = (route: Route) => Materiality | undefined;
 
 export interface Route {
   provider?: string;
@@ -50,6 +53,8 @@ export interface BilledCall {
   fingerprintCause?: CallCause;
   thinkingLevel?: string;
   uncachedUsd?: number;
+  /** When unread cache within the hit share still books as a break. */
+  material?: Materiality;
   warm?: true;
   restored?: true;
 }
@@ -80,6 +85,7 @@ export function bookCall(priorCalls: number, baseline: CacheBaseline, call: Bill
       kind: "model",
       detail: `model switched ${billedBy?.model ?? "previous model"} \u2192 ${route.model ?? "current model"}`,
     } : undefined),
+    material: call.material,
   });
   if (
     call.restored && classification.kind !== "cold" && classification.kind !== "hit" &&
@@ -116,7 +122,7 @@ export function bookCall(priorCalls: number, baseline: CacheBaseline, call: Bill
 }
 
 /** Rebuild a branch's ledger from its saved calls. */
-export function restoreBranchRecords(entries: readonly SessionEntry[]): CallRecord[] {
+export function restoreBranchRecords(entries: readonly SessionEntry[], materialFor?: MaterialityLookup): CallRecord[] {
   const records: CallRecord[] = [];
   let baseline: CacheBaseline = { expectedRead: 0, window: UNKNOWN_WINDOW };
   let compacted = false;
@@ -129,12 +135,14 @@ export function restoreBranchRecords(entries: readonly SessionEntry[]): CallReco
     const call = warm ? entry : entry.type === "message" && entry.message.role === "assistant" ? entry.message : undefined;
     if (!call || !hasBilledUsage(call.usage)) continue;
     const at = sessionEntryAt(entry);
+    const route = { provider: call.provider, model: call.model, api: "api" in call ? call.api : undefined };
     const booked = bookCall(records.length, baseline, {
       at,
       refreshedAt: at,
       usage: call.usage,
-      route: { provider: call.provider, model: call.model, api: "api" in call ? call.api : undefined },
+      route,
       window: UNKNOWN_WINDOW,
+      material: materialFor?.(route),
       compacted,
       warm: warm ? true : undefined,
       restored: true,
