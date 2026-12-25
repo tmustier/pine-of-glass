@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { UNKNOWN_WINDOW } from "./clock.ts";
-import { bookCall, type CacheBaseline } from "./ledger.ts";
+import { bookCall, type CacheBaseline, type MaterialityLookup } from "./ledger.ts";
 import { hydrateLineageResponseIds, restoreLineageSnapshots, sessionEntryAt } from "./lineage-persistence.ts";
 import { hasBilledUsage } from "../_lib/usage.ts";
 import type { PromptCacheLookup } from "./prompt-cache.ts";
@@ -24,6 +24,7 @@ export function syncWarmEntries(
   state: WarmSyncState,
   sessionManager: ExtensionContext["sessionManager"],
   promptCacheFor?: PromptCacheLookup,
+  materialFor?: MaterialityLookup,
 ): void {
   const unseen = sessionManager.getBranch().filter(
     (entry): entry is CacheWarmUsageEntry => isWarmUsageEntry(entry) && !state.seenWarmEntryIds.has(entry.id),
@@ -41,12 +42,14 @@ export function syncWarmEntries(
     const at = sessionEntryAt(entry);
     const lineage = state.lineages.find((snapshot) => snapshot.responseEntryId === entry.id);
     assert(lineage, `missing cache-warm lineage for ${entry.id}`);
+    const route = { provider: entry.provider, model: entry.model, api: lineage.api };
     const booked = bookCall(state.records.length, state.baseline, {
       requestAt: at,
       at,
       refreshedAt: at,
       usage,
-      route: { provider: entry.provider, model: entry.model, api: lineage.api },
+      route,
+      material: materialFor?.(route),
       window: lineage.window ?? UNKNOWN_WINDOW,
       // A warm request replays the baseline request, whose prefix no compaction can change.
       compacted: false,

@@ -49,6 +49,8 @@ export const RETENTION_EVIDENCE_SOURCES = {
     reviewedOn: "21 December 2026", detail: "Claude Code requests carry 1-hour `cache_control` breakpoints" },
   "pi-claude-code-fork": { label: "pi-claude-code fork model catalogue", url: "https://github.com/tmustier/pi-claude-code/blob/89cd61f/src/model-catalog.ts",
     reviewedOn: "21 December 2026", detail: "models declare `promptCache` lifetimes of 3600s for both retention tiers" },
+  "pi-claude-code-fork-request": { label: "pi-claude-code fork request hook", url: "https://github.com/tmustier/pi-claude-code/blob/354fcd1/src/claude-cli.ts",
+    reviewedOn: "25 December 2026", detail: "the fork hands Pi the request it sends to Anthropic, `cache_control` lifetimes included" },
   "installed-pi": {
     label: "Installed Pi request builders and model records",
     url: undefined,

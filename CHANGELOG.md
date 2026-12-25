@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.22.0 (2026-12-25)
+
+- Cachemire reports a call that loses a material amount of cache even when it read most
+  of it. A call was a hit once it read 80% of what the last call cached, so a 300k prompt
+  could re-write 50k tokens in silence. A hit now also needs the unread part to be under
+  the warning threshold (`missWarnTokens`, or `missWarnUsd` at the model's rates);
+  otherwise the call is partial and names the tokens lost. In one long Claude Code session
+  this raised the calls reported from 57 to 135, covering $100 of $101 of lost cache
+  instead of $89, and left the GPT calls reported at 4.
+- The turn line's `% cached` counts tokens written to the cache as prompt tokens that were
+  not read from it. A turn that re-wrote 56k tokens and read 73k showed "100% cached".
+- Cachemire names the cause of a break on Claude Code subscription models when the
+  provider hands Pi its request, as the pi-claude-code fork now does: the cache clock
+  takes the lifetime from that request's own markers, and a restart that changes the
+  history is named when the request is sent. Notes that Claude Code moves to the end of
+  each request sit after the last cache marker and are not read as a rewrite.
+
 ## 0.21.3 (2026-12-22)
 
 - Cachemire's compaction warning works for Claude Code models. Their calls skip Pi's

@@ -138,7 +138,8 @@ export function recordBilledThinking(
 	if (change.incomparable || change.lastCallLevel === undefined || to === undefined) return undefined;
 	const from = wireThinkingEffort(change.map, change.lastCallLevel);
 	if (from === to || from === "off" || to === "off") return undefined;
-	const hit = change.classification.kind === "hit";
+	// A read that kept most of the prefix shows the effort change kept it, whatever else was lost.
+	const hit = change.classification.kind === "hit" || change.classification.shortfall === true;
 	if (hit && billedBefore) return undefined;
 	if (!hit && (change.classification.kind === "cold" || !change.thinkingNamedAtSend || !change.warmPromised)) return undefined;
 	const verdict = { from, to, cacheRead: change.usage.cacheRead, expectedRead: change.expectedRead, held: hit };

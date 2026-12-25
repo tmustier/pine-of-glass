@@ -40,7 +40,7 @@ test("tree navigation rebases classification to the selected provider-known prom
     manager.appendMessage({ role: "user", content: "new branch", timestamp: Date.now() });
     await request(host, payload(["base", "new branch"]));
     assert.deepEqual(host.ui.notifications, [], "branching must not price the abandoned 200k leaf");
-    await finish(host, billed(ANTHROPIC, 0, 90_000, 10_000));
+    await finish(host, billed(ANTHROPIC, 0, 100_000, 10_000));
 
     manager.appendMessage({ role: "user", content: "aborted suffix", timestamp: Date.now() });
     await request(host, payload(["base", "new branch", "aborted suffix"]));

@@ -154,14 +154,20 @@ export const RETENTION_POLICIES: readonly RetentionPolicy[] = [
       : undefined,
   },
   { route: "Claude Code subscription (pi-claude-code)",
-    evidence: "the model's `promptCache` lifetime for Pi's retention tier, else the route; no payload reaches Pi",
-    behavior: "after a cache read or write, activate the declared 5-minute or 1-hour TTL (1 hour when undeclared, " +
-      `unknown for any other lifetime), plus ${formatDuration(ANTHROPIC_GRACE_MS)} grace`,
-    sourceIds: ["pi-claude-code", "pi-claude-code-fork", "anthropic-ttl-probe"], activation: "read-or-write",
+    evidence: "live `cache_control` when the provider hands Pi its request; else the model's `promptCache` " +
+      "lifetime for Pi's retention tier, else the route",
+    behavior: "after a cache read or write, activate the observed TTL, or the declared 5-minute or 1-hour TTL " +
+      `(1 hour when undeclared, unknown for any other lifetime), plus ${formatDuration(ANTHROPIC_GRACE_MS)} grace`,
+    sourceIds: ["pi-claude-code", "pi-claude-code-fork", "pi-claude-code-fork-request", "anthropic-ttl-probe"], activation: "read-or-write",
     resolveModel: (input) => {
       const ttlMs = onRoute(input, "claude-code", "claude-code-stream-json") ? claudeCodeTtlMs(input.promptCache, input.env) : undefined;
       return ttlMs === undefined ? undefined : anthropicContract(ttlMs, "inferred");
-    } },
+    },
+    // A request that reached Pi carries its own lifetime. Without markers Claude Code wrote no entry.
+    resolveRequest: (input) => onRoute(input, "claude-code", "claude-code-stream-json") &&
+      (input.ttlMs === TTL_SHORT_MS || input.ttlMs === TTL_LONG_MS)
+      ? anthropicContract(input.ttlMs, "observed")
+      : undefined },
   {
     route: `OpenAI or OpenAI Codex, GPT-5.${OPENAI_MINIMUM_MINOR}+ or GPT-6`,
     evidence: "documented `prompt_cache_options.ttl` default",

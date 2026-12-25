@@ -38,8 +38,21 @@ export type CauseKind =
 export interface CallCause { kind: CauseKind; detail: string }
 
 export type CallClassification =
-  | { kind: "hit"; cause?: never }
-  | { kind: "cold" | "partial" | "miss"; cause: CallCause };
+  | { kind: "hit"; cause?: never; shortfall?: never }
+  | {
+    kind: "cold" | "partial" | "miss";
+    cause: CallCause;
+    /** Most of the expectation was read; the call is a break only because the rest is a material loss. */
+    shortfall?: true;
+  };
+
+/** The loss, in tokens or in dollars, from which unread cache is worth a notice. */
+export interface Materiality {
+  tokens: number;
+  usd: number;
+  /** Without rates only the token threshold applies. */
+  rates?: ModelRates;
+}
 
 /** Billed verdict on one effort-to-effort change: the usage, not the keystroke, decides. */
 export interface ThinkingEvidence {
