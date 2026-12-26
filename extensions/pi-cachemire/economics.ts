@@ -26,6 +26,14 @@ export function worthWarning(record: CallRecord, config: CachemireConfig): boole
     (record.costUsd ?? 0) >= config.missWarnUsd || record.rewroteTokens >= config.missWarnTokens;
 }
 
+/** Whether a predicted break is worth a notice before the call is billed. */
+export function worthPredicting(prediction: BreakPrediction, config: CachemireConfig): boolean {
+  const tokens = prediction.expectedRewriteTokens ?? prediction.estimatedRewriteTokens;
+  const usd = prediction.expectedUsd ?? prediction.estimatedUsd;
+  // Explain explicit breaks even without a size estimate.
+  return tokens === undefined || tokens >= config.missWarnTokens || (usd ?? 0) >= config.missWarnUsd;
+}
+
 export function predictBreak(args: {
   isFirst: boolean;
   compacted: boolean;

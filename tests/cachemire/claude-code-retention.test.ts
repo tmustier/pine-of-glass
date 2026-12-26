@@ -100,6 +100,8 @@ function claudeCodeRequest(history: Array<{ role: string; content: unknown[] }>,
 }
 
 test("a Claude Code request that reaches Pi names a restart that dropped its thinking, before the reply", async () => {
+  // Two replies in the same millisecond cannot be told apart, and a test can produce them.
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const project = new IsolatedProject();
   const host = await hostExtension(piCachemire, { project, model });
   const runner = host.session.extensionRunner;
@@ -108,12 +110,14 @@ test("a Claude Code request that reaches Pi names a restart that dropped its thi
   const send = async (request: unknown, message: AssistantMessage) => {
     await runner.emitContext([]);
     await runner.emitBeforeProviderRequest(request);
-    await runner.emitMessageEnd({ type: "message_end", message });
+    mock.timers.tick(1_000);
+    await runner.emitMessageEnd({ type: "message_end", message: { ...message, timestamp: Date.now() } });
+    mock.timers.tick(1_000);
   };
   try {
-    await send(claudeCodeRequest([user("one")]), billed(Date.now(), 0, 100_000));
+    await send(claudeCodeRequest([user("one")]), billed(0, 0, 100_000));
     // The next turn from the running process: history only grows, and the cache holds.
-    await send(claudeCodeRequest([user("one"), reply, user("two")]), billed(Date.now(), 100_002, 500));
+    await send(claudeCodeRequest([user("one"), reply, user("two")]), billed(0, 100_002, 500));
     assert.deepEqual(host.ui.notifications, []);
 
     // A restarted process replays the history without the reply's thinking.
@@ -123,6 +127,7 @@ test("a Claude Code request that reaches Pi names a restart that dropped its thi
     assert.equal(host.ui.notifications.length, 1);
     assert.match(host.ui.notifications[0]!, /cache breaking .* cause: history rewritten at message 2 of 3/);
   } finally {
+    mock.timers.reset();
     await host.dispose();
     project.dispose();
   }
