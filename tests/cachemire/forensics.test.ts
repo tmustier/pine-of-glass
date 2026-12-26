@@ -263,7 +263,12 @@ test("unknown misses do not invent a provider-side cause", () => {
     ...base,
     window: { kind: "contract", ttlMs: 5 * MIN, source: "observed" },
   });
-  assert.equal(contract.cause!.detail, "unknown (provider did not expose why)");
+  assert.equal(contract.cause!.detail, "unknown (provider did not expose why; 8s into a 5m TTL)");
+  const minimum = classifyCall({ ...base, window: { kind: "minimum", minMs: 5 * MIN } });
+  assert.equal(minimum.cause!.detail, "unknown (provider did not expose why; 8s into a 5m minimum)");
+  // Past the promise, the timing says nothing.
+  const lapsed = classifyCall({ ...base, gapMs: 6 * MIN, window: { kind: "minimum", minMs: 5 * MIN } });
+  assert.equal(lapsed.cause!.detail, "unknown (provider did not expose why)");
 
   // A maximum is also silent before expiry: it does not promise minimum eligibility.
   const maximum = classifyCall({

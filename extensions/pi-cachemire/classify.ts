@@ -54,7 +54,7 @@ export function expiryCause(window: CacheWindow | undefined, gapMs: number | und
   return undefined;
 }
 const HIT_RATIO = 0.8;
-const MISS_RATIO = 0.2;
+export const MISS_RATIO = 0.2;
 
 /**
  * Whether cached tokens that were not read back are worth a notice. A long prompt can read
@@ -304,7 +304,18 @@ export function classifyCall(args: ClassifyInput): CallClassification {
   } else if (idleCause) {
     cause = idleCause;
   } else {
-    cause = { kind: "unknown", detail: "unknown (provider did not expose why)" };
+    // No cause is invented, but a break while the provider still promised the entry is worth
+    // saying: the request changed in a way no hook showed, or the provider dropped the entry.
+    const window = args.window;
+    const promised = !withinWarmPromise(window, args.gapMs) || args.gapMs === undefined ? undefined
+      : window?.kind === "contract" ? `${formatDuration(window.ttlMs)} TTL`
+      : window?.kind === "minimum" || window?.kind === "bounded" ? `${formatDuration(window.minMs)} minimum` : undefined;
+    cause = {
+      kind: "unknown",
+      detail: promised === undefined || args.gapMs === undefined
+        ? "unknown (provider did not expose why)"
+        : `unknown (provider did not expose why; ${formatDuration(args.gapMs)} into a ${promised})`,
+    };
   }
   if (mostlyRead) return { kind: "partial", cause, shortfall: true };
   return { kind: ratio <= MISS_RATIO ? "miss" : "partial", cause };

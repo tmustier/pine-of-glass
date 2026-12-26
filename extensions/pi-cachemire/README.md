@@ -90,6 +90,37 @@ The [pi-claude-code fork](https://github.com/tmustier/pi-claude-code) that Vibes
 does; upstream pi-claude-code sends the request from the Claude Code CLI without showing
 it to Pi, and a break there is reported with cause unknown.
 
+When the cause is unknown but the provider still promised the entry, the notice says how
+far into that promise the call was, for example `8s into a 5m TTL`: the request changed
+in a way no hook showed, or the provider dropped the entry early.
+
+### Side requests
+
+Extensions call the model beside the agent loop: to name the session, to answer a message
+typed mid-run, to run a background check. Pi's request hooks never see these calls, but
+each is saved in the session as a usage entry naming its kind, model and billed tokens,
+and Cachemire reads them there. It needs nothing from the extension that made the call.
+
+A side request sent on the agent's model while the agent's prompt is cached could have
+read that prefix: copying the agent's request and adding a question after it costs a
+cache read. One that pays full price for the same tokens instead is reported by name:
+
+```
+◍ side cache partial · you_should_know_check · read 27.2k of 57.1k the agent cached 4s earlier · sent 44.1k uncached · $0.18
+```
+
+The expectation is the smaller of the agent's cached prompt and the side request's own
+prompt, so a small unrelated call, such as a 1k composer prediction, stays quiet. A side
+request on another model, after a compaction, or after the agent's cache window has
+passed, is not judged. The same materiality threshold applies, and from the second loss
+the line carries the session's count and cost so far. `/cache` lists every side request
+by kind and model, with what each read, what it sent uncached, and what it lost.
+
+Cachemire reads a side request when the next event arrives: a model reply, a run
+settling, or the session being renamed. One that ends while Pi is idle is reported then.
+Nothing is saved for these notices: they are worked out from the session's own entries,
+so a resumed session shows the same ledger and announces nothing twice.
+
 Changing thinking effort on direct Anthropic Claude Fable 5.1 also stays quiet because
 the model preserves the cached prefix. GPT-6 Astra needs an append-only
 `configuration_update` for the same result; Pi 0.85.1 changes request-level effort, so

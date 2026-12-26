@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.23.0 (2026-12-26)
+
+- Cachemire watches side requests: calls an extension makes beside the agent loop, such
+  as a session name, a reply to a message typed mid-run or a background check. Pi's
+  request hooks never see them, so Cachemire reads the usage entry each one saves in the
+  session, and needs nothing from the extension. A side request on the agent's model that
+  pays full price for a prefix the agent had cached is reported by name, with what it
+  read, what it sent uncached and what it cost; from the second loss the line carries the
+  session's count and cost. `/cache` lists every side request by kind and model. Replayed
+  over one long session, this reports 382 of 1,250 side requests, which cost $251 of the
+  $315 spent on them, and none of the 512 small or other-model ones.
+- An unexplained break says how far into the provider's promise it happened, for example
+  `unknown (provider did not expose why; 8s into a 5m TTL)`.
+
 ## 0.22.0 (2026-12-25)
 
 - Cachemire reports a call that loses a material amount of cache even when it read most

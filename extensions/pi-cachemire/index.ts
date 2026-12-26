@@ -17,10 +17,11 @@ import {
   withinWarmPromise,
 } from "./classify.ts";
 import { UNKNOWN_WINDOW } from "./clock.ts";
-import { materialFor, predictBreak, rewriteCostUsd, uncachedCostUsd, worthWarning } from "./economics.ts";
+import { materialFor, predictBreak, rewriteCostUsd, uncachedCostUsd, worthPredicting, worthWarning } from "./economics.ts";
 import { activeToolDefinitions, computeSwitchForecast, type SwitchForecast } from "./forecast.ts";
 import { bookCall, restoreBranchRecords, routeChanged } from "./ledger.ts";
 import {
+  baselineAtLeaf,
   baselineForLineage,
   findBranchBaseline,
   hydrateLineageResponseIds,
@@ -29,7 +30,7 @@ import {
   resolveCacheLineage,
   restoreLineageSnapshots,
 } from "./lineage.ts";
-import { renderBreakingLine, renderHeldLine, renderLedger, renderMissLine, renderRunSummary } from "./render.ts";
+import { renderBreakingLine, renderHeldLine, renderLedger, renderMissLine, renderRunSummary, renderSideMissLine } from "./render.ts";
 import { confirmedWindow, promptCacheLookup, retentionForModel, retentionForRequest, type RetentionMatch } from "./retention.ts";
 import {
   recordBilledThinking,
@@ -39,6 +40,7 @@ import {
   type ThinkingEvidenceLedger,
   thinkingRoute,
 } from "./thinking.ts";
+import { newSideLosses, sideLedgerOptions, sideRecords, type SideSyncState } from "./side.ts";
 import { isWarmUsageEntry, syncWarmEntries, type WarmSyncState } from "./warm.ts";
 import { clearCacheWidgetTimer, type CacheWidgetRuntime, updateCacheWidget } from "./widget.ts";
 import type { CachemireConfig, CallCause, RequestFingerprint, RunAggregate } from "./types.ts";
@@ -71,7 +73,7 @@ interface PendingRequest {
   notice?: ThemedText;
 }
 
-interface CachemireState extends WarmSyncState, ChatLineHost {
+interface CachemireState extends WarmSyncState, SideSyncState, ChatLineHost {
   config: CachemireConfig;
   requests: RequestTracker<PendingRequest>;
   /** Target-currency forecast, read only while the model is switched (issue #57). */
@@ -127,9 +129,15 @@ export default function piCachemire(pi: ExtensionAPI): void {
     };
   };
 
-  /** Pi saves warm refreshes without telling extensions, so every update reads them first. */
-  const updateWidget = (s: CachemireState, ctx: ExtensionContext, now = Date.now()) => {
+  /** Pi saves warm refreshes and side requests without telling extensions, so every update reads them first. */
+  const syncSaved = (s: CachemireState, ctx: ExtensionContext) => {
     syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx), materialFor(s.config, ctx));
+    for (const loss of newSideLosses(s, ctx.sessionManager, sideLedgerOptions(s.config, ctx))) {
+      if (s.config.missWarnings) appendChatLine(s, econLine(s, "warning", renderSideMissLine(loss.record, loss.soFar)));
+    }
+  };
+  const updateWidget = (s: CachemireState, ctx: ExtensionContext, now = Date.now()) => {
+    syncSaved(s, ctx);
     const { baseline } = s;
     const inFlight = s.requests.inFlight;
     const d = drift(s, ctx);
@@ -205,6 +213,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
       lineages: [],
       requests: new RequestTracker<PendingRequest>(),
       seenWarmEntryIds: new Set<string>(),
+      sides: [], seenSideEntryIds: new Set<string>(),
       baseline: { expectedRead: 0, window: UNKNOWN_WINDOW },
       anchored: [],
       widget: {},
@@ -214,6 +223,9 @@ export default function piCachemire(pi: ExtensionAPI): void {
     const leafId = ctx.sessionManager.getLeafId();
     s.records = restoreBranchRecords(ctx.sessionManager.getBranch(), materialFor(config, ctx));
     s.seenWarmEntryIds = new Set(entries.filter(isWarmUsageEntry).map((entry) => entry.id));
+    // Side requests saved before this start are history: in the ledger, never announced again.
+    s.sides = sideRecords(ctx.sessionManager.getBranch(), sideLedgerOptions(config, ctx));
+    s.seenSideEntryIds = new Set(entries.filter((entry) => entry.type === "usage").map((entry) => entry.id));
     s.lineages = restoreLineageSnapshots(entries, event.reason === "reload" ? s.lineages : undefined, promptCacheLookup(ctx));
     const snapshot = findBranchBaseline(entries, leafId, s.lineages);
     s.baseline = {
@@ -256,7 +268,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
   pi.on("context", async (_event, ctx) => {
     const s = states.get(ctx);
     if (!s) return;
-    syncWarmEntries(s, ctx.sessionManager, promptCacheLookup(ctx), materialFor(s.config, ctx));
+    syncSaved(s, ctx);
     s.requests.arm();
   });
 
@@ -306,14 +318,7 @@ export default function piCachemire(pi: ExtensionAPI): void {
             !pastWindow(s.switchForecast.prior.window, pending.requestAt - s.switchForecast.prior.refreshedAt),
         },
       });
-      const sizedTokens = prediction?.expectedRewriteTokens ?? prediction?.estimatedRewriteTokens;
-      const sizedUsd = prediction?.expectedUsd ?? prediction?.estimatedUsd;
-      const material = prediction !== undefined && (
-        sizedTokens === undefined || // Explain explicit breaks even without a size estimate.
-        sizedTokens >= s.config.missWarnTokens ||
-        (sizedUsd ?? 0) >= s.config.missWarnUsd
-      );
-      if (material) {
+      if (prediction !== undefined && worthPredicting(prediction, s.config)) {
         const text = econLine(s, "warning", renderBreakingLine(prediction));
         if (pending.notice) pending.notice.setText(text);
         else pending.notice = appendChatLine(s, text);
@@ -338,10 +343,15 @@ export default function piCachemire(pi: ExtensionAPI): void {
     updateWidget(s, ctx);
   });
 
-  pi.on("thinking_level_select", async (_event, ctx) => {
+  // A side request that ends while the agent is idle is read at the next event: a run settling,
+  // or the session being renamed, are when the common ones have just been saved.
+  const refresh = async (_event: unknown, ctx: ExtensionContext) => {
     const s = states.get(ctx);
     if (s) updateWidget(s, ctx);
-  });
+  };
+  pi.on("thinking_level_select", refresh);
+  pi.on("agent_settled", refresh);
+  pi.on("session_info_changed", refresh);
 
   pi.on("agent_start", async (_event, ctx) => {
     const s = states.get(ctx);
@@ -355,20 +365,9 @@ export default function piCachemire(pi: ExtensionAPI): void {
     if (pending) endedWithoutUsage(s, pending.sent);
     const entries = ctx.sessionManager.getEntries();
     hydrateLineageResponseIds(s.lineages, entries);
-    const baseline = findBranchBaseline(entries, event.newLeafId, s.lineages);
-    const resolution = resolveCacheLineage({
-      entries,
-      activeLeafId: event.newLeafId,
-      snapshots: s.lineages,
-      currentProvider: ctx.model?.provider,
-      currentModel: ctx.model?.id,
-      currentApi: ctx.model?.api,
-      currentFingerprint: baseline?.fingerprint,
-      compareFingerprints: diffFingerprints,
-    });
     s.baseline = {
       ...s.baseline,
-      ...baselineForLineage(resolution),
+      ...baselineAtLeaf(entries, event.newLeafId, s.lineages, ctx.model, diffFingerprints),
       thinkingLevel: billedThinkingLevel(ctx, entries, event.newLeafId),
     };
     // Checking out a branch billed by another model is a switch in lineage terms.
@@ -504,7 +503,8 @@ export default function piCachemire(pi: ExtensionAPI): void {
         window: s.baseline.window,
         modelLabel: ctx.model && `${ctx.model.provider}/${ctx.model.id}`,
       };
-      appendChatLine(s, () => renderLedger(records, { ...options, theme: s.theme }).join("\n"));
+      const sides = s.sides.slice();
+      appendChatLine(s, () => renderLedger(records, { ...options, sides, theme: s.theme }).join("\n"));
     },
   });
 }

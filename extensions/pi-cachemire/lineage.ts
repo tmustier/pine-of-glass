@@ -144,3 +144,23 @@ export function resolveCacheLineage(args: {
   );
   return { baseline, refresh, compatible };
 }
+
+/** The baseline a checked-out leaf reads from: its own last request, on the current model. */
+export function baselineAtLeaf(
+  entries: readonly SessionEntry[],
+  leafId: string | null,
+  snapshots: readonly CacheLineageSnapshot[],
+  model: { provider: string; id: string; api: string } | undefined,
+  compareFingerprints: (baseline: RequestFingerprint, current: RequestFingerprint) => CallCause | undefined,
+): Partial<CacheBaseline> {
+  return baselineForLineage(resolveCacheLineage({
+    entries,
+    activeLeafId: leafId,
+    snapshots,
+    currentProvider: model?.provider,
+    currentModel: model?.id,
+    currentApi: model?.api,
+    currentFingerprint: findBranchBaseline(entries, leafId, snapshots)?.fingerprint,
+    compareFingerprints,
+  }));
+}

@@ -4,6 +4,7 @@ import { SCALE, SEP, panelHeader } from "../_lib/style.ts";
 import { UNKNOWN_WINDOW } from "./clock.ts";
 import { sessionSavings } from "./economics.ts";
 import { windowLabel } from "./retention.ts";
+import type { SideRecord } from "./side.ts";
 import type { BreakPrediction, CacheWindow, CallRecord, RunAggregate, UsageLike } from "./types.ts";
 
 export function promptTokens(usage: UsageLike): number {
@@ -91,6 +92,49 @@ export function renderMissLine(record: CallRecord): string {
   return `${what} \u00b7 cause: ${record.classification.cause?.detail ?? "unknown"}`;
 }
 
+/** A side request that paid full price for a prefix the agent had cached. `earlier` are the
+ * losses already reported in this session, this one included. */
+export function renderSideMissLine(record: SideRecord, earlier: { count: number; usd: number }): string {
+  const { usage } = record;
+  const paid = usage.cacheWrite > 0 ? `re-wrote ${compactCount(usage.cacheWrite)}` : `sent ${compactCount(usage.input)} uncached`;
+  const age = record.prefixAgeMs === undefined ? "" : ` ${formatDuration(Math.max(0, record.prefixAgeMs))} earlier`;
+  const total = earlier.count > 1 ? `${SEP}${earlier.count} side breaks this session (${formatUsd(earlier.usd)})` : "";
+  return `side cache ${record.lost?.kind === "partial" ? "partial" : "broke"} \u00b7 ${record.kind}` +
+    ` \u00b7 read ${compactCount(usage.cacheRead)} of ${compactCount(record.expectedRead ?? 0)} the agent cached${age}` +
+    ` \u00b7 ${paid} \u00b7 ${formatUsd(record.costUsd)}${total}`;
+}
+
+/** Side requests by kind and model, for the `/cache` ledger. */
+function sideLedgerLines(sides: readonly SideRecord[]): string[] {
+  if (sides.length === 0) return [];
+  const groups = new Map<string, { kind: string; model: string; calls: number; read: number; paid: number; cost: number; breaks: number; lost: number }>();
+  for (const record of sides) {
+    const key = `${record.kind}\n${record.provider}/${record.model}`;
+    const group = groups.get(key) ?? { kind: record.kind, model: record.model, calls: 0, read: 0, paid: 0, cost: 0, breaks: 0, lost: 0 };
+    group.calls += 1;
+    group.read += record.usage.cacheRead;
+    group.paid += record.usage.input + record.usage.cacheWrite;
+    group.cost += record.costUsd;
+    if (record.lost) {
+      group.breaks += 1;
+      group.lost += record.lost.tokens;
+    }
+    groups.set(key, group);
+  }
+  const rows = [...groups.values()];
+  const kindWidth = Math.max(4, ...rows.map((row) => row.kind.length));
+  const modelWidth = Math.max(5, ...rows.map((row) => row.model.length));
+  const col = (value: string, width: number) => value.padStart(width);
+  return [
+    "  side requests \u00b7 beside the agent loop, judged against the prefix the agent had cached",
+    `  ${"kind".padEnd(kindWidth)} ${"model".padEnd(modelWidth)} ${col("calls", 5)} ${col("read", 8)} ${col("uncached", 8)} ${col("cost", 7)}  cache`,
+    ...rows.map((row) =>
+      `  ${row.kind.padEnd(kindWidth)} ${row.model.padEnd(modelWidth)} ${col(String(row.calls), 5)} ${col(compactCount(row.read), 8)}` +
+      ` ${col(compactCount(row.paid), 8)} ${col(formatUsd(row.cost), 7)}` +
+      `  ${row.breaks === 0 ? `${SCALE.hit} kept` : `${SCALE.miss} ${row.breaks} of ${row.calls} lost ${compactCount(row.lost)}`}`),
+  ];
+}
+
 const EVENT_GLYPHS: Record<CallRecord["classification"]["kind"], string> = {
   cold: SCALE.cold,
   hit: SCALE.hit,
@@ -101,14 +145,15 @@ const EVENT_GLYPHS: Record<CallRecord["classification"]["kind"], string> = {
 /** Aligned `/cache` call ledger (design language §§4, 8). */
 export function renderLedger(
   records: CallRecord[],
-  options: { providerLabel?: string; window?: CacheWindow; modelLabel?: string; theme?: Theme } = {},
+  options: { providerLabel?: string; window?: CacheWindow; modelLabel?: string; theme?: Theme; sides?: readonly SideRecord[] } = {},
 ): string[] {
   const profile: string[] = ["cache & loop ledger"];
   if (options.providerLabel) profile.push(options.providerLabel);
   profile.push(windowLabel(options.window ?? UNKNOWN_WINDOW));
   if (options.modelLabel) profile.push(options.modelLabel);
   const lines: string[] = panelHeader(options.theme, "Cachemire", { hint: profile.join(SEP) }).slice(1);
-  if (records.length === 0) return [...lines, "  no model calls yet"];
+  const sides = sideLedgerLines(options.sides ?? []);
+  if (records.length === 0) return [...lines, "  no model calls yet", ...sides];
   const col = (value: string, width: number) => value.padStart(width);
   lines.push(
     `  ${col("call", 4)} ${col("gap", 7)} ${col("input", 8)} ${col("read", 8)} ${col("wrote", 8)} ${col("out", 7)} ${col("cost", 7)}  event`,
@@ -157,7 +202,7 @@ export function renderLedger(
       ` (\u2212${savings.pct.toFixed(0)}%) \u00b7 API-priced; notional on subscription`,
     );
   }
-  return lines;
+  return [...lines, ...sides];
 }
 
 // A predicted break that resolved into a hit: good news, and a small lesson about
